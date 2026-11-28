@@ -102,25 +102,6 @@
                         (equal (alist-get 'id thread) root-id))
                       descendants))))
 
-(defun codex-ide--agent-thread-depth (thread root-id threads-by-id)
-  "Return THREAD's nesting depth below ROOT-ID using THREADS-BY-ID."
-  (if (equal (alist-get 'id thread) root-id)
-      0
-    (let ((parent-id (alist-get 'parentThreadId thread))
-          (depth 0)
-          (seen (make-hash-table :test #'equal)))
-      (while (and (stringp parent-id)
-                  (not (string-empty-p parent-id))
-                  (not (equal parent-id root-id))
-                  (not (gethash parent-id seen)))
-        (puthash parent-id t seen)
-        (setq depth (1+ depth)
-              parent-id (alist-get 'parentThreadId
-                                   (gethash parent-id threads-by-id))))
-      (if (equal parent-id root-id)
-          (1+ depth)
-        depth))))
-
 (defun codex-ide--agent-thread-name (thread root-id)
   "Return THREAD's display name relative to ROOT-ID."
   (if (equal (alist-get 'id thread) root-id)
@@ -135,28 +116,36 @@
         "Agent")))
 
 (defun codex-ide--agent-thread-choice-candidates (threads)
-  "Return completion candidates for agent THREADS."
-  (let* ((root-id (alist-get 'id (car threads)))
-         (threads-by-id (make-hash-table :test #'equal))
-         (counts (make-hash-table :test #'equal)))
-    (dolist (thread threads)
-      (puthash (alist-get 'id thread) thread threads-by-id))
-    (dolist (thread threads)
-      (let* ((depth (codex-ide--agent-thread-depth thread root-id threads-by-id))
-             (candidate (concat (make-string (* 2 depth) ?\s)
-                                (codex-ide--agent-thread-name thread root-id))))
-        (puthash candidate (1+ (gethash candidate counts 0)) counts)))
-    (mapcar
-     (lambda (thread)
-       (let* ((depth (codex-ide--agent-thread-depth thread root-id threads-by-id))
-              (candidate (concat (make-string (* 2 depth) ?\s)
-                                 (codex-ide--agent-thread-name thread root-id))))
-         (cons (if (> (gethash candidate counts 0) 1)
-                   (format "%s [%s]" candidate
-                           (codex-ide--thread-choice-short-id thread))
-                 candidate)
-               thread)))
-     threads)))
+  "Return agent THREADS in preorder, preserving sibling creation order."
+  (let ((root-id (alist-get 'id (car threads)))
+        (children (make-hash-table :test #'equal))
+        (seen (make-hash-table :test #'equal))
+        (counts (make-hash-table :test #'equal))
+        choices)
+    (dolist (thread (cdr threads))
+      (push thread (gethash (alist-get 'parentThreadId thread) children)))
+    ;; Start at the root.  Keep disconnected entries selectable if app-server
+    ;; omitted a parent, and visit each ID only once even for cyclic data.
+    (dolist (start threads)
+      (let ((pending (list (cons start 0))))
+        (while pending
+          (pcase-let* ((`(,thread . ,depth) (pop pending))
+                       (id (alist-get 'id thread)))
+            (unless (gethash id seen)
+              (puthash id t seen)
+              (let ((label (concat (make-string (* 2 depth) ?\s)
+                                   (codex-ide--agent-thread-name thread root-id))))
+                (push (cons label thread) choices)
+                (cl-incf (gethash label counts 0)))
+              ;; Children were collected newest first.  Pushing them onto
+              ;; the stack here makes the oldest sibling the next to visit.
+              (dolist (child (gethash id children))
+                (push (cons child (1+ depth)) pending)))))))
+    (dolist (choice choices)
+      (when (> (gethash (car choice) counts) 1)
+        (setcar choice (format "%s [%s]" (car choice)
+                               (codex-ide--thread-choice-short-id (cdr choice))))))
+    (nreverse choices)))
 
 (defun codex-ide--agent-thread-status (thread)
   "Return THREAD's normalized status string."
