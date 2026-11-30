@@ -79,6 +79,18 @@
                      (concat (alist-get field item) (alist-get 'delta params)))
                (codex-ide-agent-view--put item)))))))))
 
+(defun codex-ide-agent-view--attach (owner id)
+  "Attach to worker ID on OWNER, or return nil if only inspection is available."
+  (condition-case err
+      (progn
+        (codex-ide--request-sync owner "thread/resume" (list (cons 'threadId id)))
+        t)
+    (error
+     (unless (string-search "cannot resume an unloaded multi-agent v2 sub-agent"
+                            (error-message-string err))
+       (signal (car err) (cdr err)))
+     nil)))
+
 (defun codex-ide-agent-view-open (owner thread)
   "Inspect THREAD using OWNER's app-server connection."
   (let* ((id (alist-get 'id thread))
@@ -86,16 +98,18 @@
                     (let ((table (make-hash-table :test #'equal)))
                       (codex-ide--session-metadata-put owner :worker-views table)
                       table)))
-         (buffer (gethash id views)))
+         (buffer (gethash id views))
+         attached)
     (unless (buffer-live-p buffer)
-      (codex-ide--request-sync owner "thread/resume" (list (cons 'threadId id)))
+      (setq attached (codex-ide-agent-view--attach owner id))
       (setq buffer (generate-new-buffer
                     (format "*Codex worker: %s*" (or (alist-get 'agentNickname thread) id))))
       (with-current-buffer buffer
         (codex-ide-agent-view-mode)
         (setq-local default-directory (or (alist-get 'cwd thread)
                                           (codex-ide-session-directory owner)))
-        (setq codex-ide-agent-view--owner owner
+        (setq header-line-format (if attached "Live worker transcript" "Recorded worker transcript")
+              codex-ide-agent-view--owner owner
               codex-ide-agent-view--id id
               codex-ide-agent-view--nodes (make-hash-table :test #'equal))
         (let ((inhibit-read-only t))
@@ -117,7 +131,7 @@
                      (seq-doseq (turn (codex-ide--thread-read-turns result))
                        (seq-doseq (item (codex-ide--thread-read-items turn))
                          (codex-ide-agent-view--put item)))
-                     (setq codex-ide-agent-view--live t)
+                     (setq codex-ide-agent-view--live attached)
                      (goto-char (point-max)))))))
           (error (kill-buffer buffer) (signal (car err) (cdr err))))))
     (when (buffer-live-p buffer) (pop-to-buffer buffer))))
