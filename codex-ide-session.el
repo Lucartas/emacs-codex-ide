@@ -32,6 +32,7 @@
 (require 'json)
 (require 'seq)
 (require 'subr-x)
+(require 'codex-ide-agent-view)
 (require 'codex-ide-context)
 (require 'codex-ide-core)
 (require 'codex-ide-mention)
@@ -492,6 +493,25 @@ protocol requests such as thread listing."
       (codex-ide--schedule-usage-refresh session)
       session)))
 
+;;;###autoload
+(defun codex-ide-agent-picker ()
+  "Select and open a thread in the current Codex agent tree."
+  (interactive)
+  (let* ((session (or codex-ide-agent-view--owner
+                      (codex-ide--get-default-session-for-current-buffer)
+                      (user-error "No Codex session available")))
+         (current-thread-id (or codex-ide-agent-view--id (codex-ide-session-thread-id session))))
+    (unless (and (stringp current-thread-id)
+                 (not (string-empty-p current-thread-id)))
+      (user-error "Current Codex session has no thread"))
+    (let* ((thread (codex-ide--pick-agent-thread session current-thread-id))
+           (thread-id (alist-get 'id thread))
+           (directory (or (alist-get 'cwd thread)
+                          (codex-ide-session-directory session))))
+      (if (alist-get 'parentThreadId thread)
+          (codex-ide-agent-view-open session thread)
+        (codex-ide--show-or-resume-thread thread-id directory)))))
+
 (defun codex-ide--resume-thread-into-session (session thread-id action)
   "Attach SESSION to THREAD-ID and optionally replay prior transcript."
   (unless session
@@ -706,7 +726,13 @@ protocol requests such as thread listing."
                 session
                 "Processing incoming notification line: %s"
                 line)))
-          (codex-ide--handle-notification session message))))
+          (codex-ide-agent-view--notify session message)
+          (let* ((params (alist-get 'params message))
+                 (id (or (alist-get 'threadId params)
+                         (alist-get 'id (alist-get 'thread params)))))
+            (when (or (null id) (null (codex-ide-session-thread-id session))
+                      (equal id (codex-ide-session-thread-id session)))
+              (codex-ide--handle-notification session message))))))
      ((alist-get 'id message)
       (codex-ide-log-message session "Processing incoming line: %s" line)
       (codex-ide--handle-response session message)))))
