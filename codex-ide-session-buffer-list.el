@@ -76,9 +76,8 @@
                              codex-ide-thread-list-max-included-thread-ids)))
         (condition-case err
             (dolist (thread
-                     (codex-ide--thread-list-data
+                     (codex-ide--list-threads
                       (car sessions)
-                      nil
                       :included-thread-ids batch))
               (puthash (alist-get 'id thread) thread metadata))
           (error
