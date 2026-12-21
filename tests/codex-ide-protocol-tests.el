@@ -51,7 +51,8 @@
             (should (equal captured-params
                            `((limit . 2)
                              (sortKey . "updated_at")
-                             (includedThreadIds . ,(vconcat thread-ids)))))))))))
+                             (includedThreadIds . ,(vconcat thread-ids))
+                             (modelProviders . []))))))))))
 
 (provide 'codex-ide-protocol-tests)
 

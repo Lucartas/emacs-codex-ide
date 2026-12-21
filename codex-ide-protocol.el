@@ -414,9 +414,10 @@ CALLBACK is called with RESULT and ERROR."
                                              included-thread-ids)
   "List threads using SESSION.
 
-When LIMIT is nil, use `codex-ide-thread-list-default-limit'.  When
-SORT-KEY is nil, sort by `updated_at'.  When INCLUDED-THREAD-IDS is non-nil,
-list only those thread IDs and omit the working-directory filter."
+When LIMIT is nil, use the number of INCLUDED-THREAD-IDS if supplied,
+or `codex-ide-thread-list-default-limit' otherwise.  When SORT-KEY is nil,
+sort by `updated_at'.  When INCLUDED-THREAD-IDS is non-nil, list those
+thread IDs across all working directories and providers."
   (setq session (or session (codex-ide--get-default-session-for-current-buffer)))
   (unless session
     (error "No Codex session available"))
@@ -432,7 +433,8 @@ list only those thread IDs and omit the working-directory filter."
            `((limit . ,limit)
              (sortKey . ,sort-key))
            (when included-thread-ids
-             `((includedThreadIds . ,(vconcat included-thread-ids))))))
+             `((includedThreadIds . ,(vconcat included-thread-ids))
+               (modelProviders . [])))))
          (result (codex-ide--request-sync
                   session
                   "thread/list"

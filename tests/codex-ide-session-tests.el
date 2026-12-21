@@ -29,6 +29,18 @@
                 (should (string-search "Could not verify Codex CLI version" (car warnings)))
               (should-not warnings))))))))
 
+(ert-deftest codex-ide-initialize-records-app-server-codex-home ()
+  (codex-ide-test-with-fixture (codex-ide-test--make-temp-project)
+    (codex-ide-test-with-fake-processes
+      (let ((session (codex-ide--create-query-session)))
+        (cl-letf (((symbol-function 'codex-ide--request-sync)
+                   (lambda (_session method _params)
+                     (should (equal method "initialize"))
+                     '((codexHome . "/tmp/codex-home/")))))
+          (codex-ide--initialize-session session)
+          (should (equal (codex-ide--session-metadata-get session :codex-home)
+                         "/tmp/codex-home")))))))
+
 (provide 'codex-ide-session-tests)
 
 ;;; codex-ide-session-tests.el ends here

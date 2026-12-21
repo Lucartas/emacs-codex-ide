@@ -62,11 +62,8 @@
            (codex-ide--thread-choice-preview preview)))
     (if (string-empty-p preview) "Untitled" preview)))
 
-(defun codex-ide-session-buffer-list--thread-metadata (sessions)
-  "Return a hash table of thread metadata for SESSIONS.
-
-Keys are thread IDs.  Requests include exact IDs in batches of at most
-`codex-ide-thread-list-max-included-thread-ids'."
+(defun codex-ide-session-buffer-list--store-thread-metadata (sessions)
+  "Return indexed metadata by thread ID for SESSIONS sharing a store."
   (let ((metadata (make-hash-table :test #'equal))
         (thread-ids
          (seq-uniq
@@ -85,6 +82,26 @@ Keys are thread IDs.  Requests include exact IDs in batches of at most
         (setq thread-ids (nthcdr (length batch) thread-ids))))
     metadata))
 
+(defun codex-ide-session-buffer-list--thread-metadata (sessions)
+  "Return a hash table of thread metadata keyed by session in SESSIONS."
+  (let* ((metadata (make-hash-table :test #'eq))
+         (groups
+          (seq-group-by
+           (lambda (session)
+             ;; Give each session without a known Codex home its own lookup.
+             (or (codex-ide--session-metadata-get session :codex-home)
+                 (make-symbol "unknown-codex-home")))
+           (seq-filter #'codex-ide-session-thread-id sessions))))
+    (dolist (group groups)
+      (let* ((members (cdr group))
+             (threads (codex-ide-session-buffer-list--store-thread-metadata
+                       members)))
+        (dolist (session members)
+          (when-let* ((thread (gethash (codex-ide-session-thread-id session)
+                                       threads)))
+            (puthash session thread metadata)))))
+    metadata))
+
 (defun codex-ide-session-buffer-list--entries ()
   "Return tabulated entries for live Codex session buffers."
   (let ((sessions
@@ -98,9 +115,7 @@ Keys are thread IDs.  Requests include exact IDs in batches of at most
       (mapcar
        (lambda (session)
          (let* ((buffer (codex-ide-session-buffer session))
-                (thread-id (codex-ide-session-thread-id session))
-                (thread (and thread-id
-                             (gethash thread-id thread-metadata)))
+                (thread (gethash session thread-metadata))
                 (updated (if thread
                              (codex-ide--format-thread-updated-at
                               (alist-get 'updatedAt thread))
