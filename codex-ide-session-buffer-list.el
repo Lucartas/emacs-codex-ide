@@ -27,6 +27,9 @@
   "Codex-Buffers"
   "Mode for listing live Codex session buffers.")
 
+(defconst codex-ide-session-buffer-list--metadata-fallback-timeout 1.0
+  "Maximum seconds to spend reading missing thread timestamps per refresh.")
+
 (defun codex-ide-session-buffer-list--last-prompt-text (session)
   "Return the last non-empty prompt text from SESSION's live buffer."
   (when-let* ((buffer (codex-ide-session-buffer session)))
@@ -71,16 +74,39 @@
     (while thread-ids
       (let ((batch (seq-take thread-ids
                              codex-ide-thread-list-max-included-thread-ids)))
-        (condition-case nil
+        (condition-case err
             (dolist (thread
                      (codex-ide--thread-list-data
                       (car sessions)
                       nil
                       :included-thread-ids batch))
               (puthash (alist-get 'id thread) thread metadata))
-          (error nil))
+          (error
+           (codex-ide-log-message (car sessions) "Live session metadata lookup failed: %s"
+                                  (error-message-string err))))
         (setq thread-ids (nthcdr (length batch) thread-ids))))
     metadata))
+
+(defun codex-ide-session-buffer-list--read-missing-metadata (sessions metadata)
+  "Fill in missing entries in METADATA by reading SESSIONS' own threads."
+  (let ((deadline (+ (float-time)
+                     codex-ide-session-buffer-list--metadata-fallback-timeout)))
+    (while (and sessions (< (float-time) deadline))
+      (let* ((session (pop sessions))
+             (thread-id (codex-ide-session-thread-id session))
+             (remaining (- deadline (float-time))))
+        (when (and thread-id (> remaining 0)
+                   (not (alist-get 'updatedAt (gethash session metadata)))
+                   (codex-ide--live-session-p session))
+          (let ((codex-ide-request-timeout (min codex-ide-request-timeout remaining)))
+            (condition-case err
+                (when-let* ((thread (alist-get 'thread
+                                              (codex-ide--read-thread session thread-id)))
+                            ((equal (alist-get 'id thread) thread-id)))
+                  (puthash session thread metadata))
+              (error
+               (codex-ide-log-message session "Live session thread read failed: %s"
+                                      (error-message-string err))))))))))
 
 (defun codex-ide-session-buffer-list--thread-metadata (sessions)
   "Return a hash table of thread metadata keyed by session in SESSIONS."
@@ -100,6 +126,7 @@
           (when-let* ((thread (gethash (codex-ide-session-thread-id session)
                                        threads)))
             (puthash session thread metadata)))))
+    (codex-ide-session-buffer-list--read-missing-metadata sessions metadata)
     metadata))
 
 (defun codex-ide-session-buffer-list--entries ()
@@ -116,10 +143,11 @@
        (lambda (session)
          (let* ((buffer (codex-ide-session-buffer session))
                 (thread (gethash session thread-metadata))
-                (updated (if thread
-                             (codex-ide--format-thread-updated-at
-                              (alist-get 'updatedAt thread))
-                           ""))
+                (updated (when (and thread
+                                    (equal (alist-get 'id thread)
+                                           (codex-ide-session-thread-id session)))
+                           (codex-ide--format-thread-updated-at
+                            (alist-get 'updatedAt thread))))
                 (status (codex-ide-renderer-status-label
                          (codex-ide-session-status session))))
            (list session
