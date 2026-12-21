@@ -29,14 +29,15 @@
   "Run BODY with thread metadata lookups stubbed to return no threads."
   (declare (indent 0) (debug t))
   `(cl-letf (((symbol-function 'codex-ide--thread-list-data)
-              (lambda (&optional _session _omit-thread-id)
+              (lambda (&optional _session _omit-thread-id &rest _options)
                 nil)))
      ,@body))
 
 (ert-deftest codex-ide-session-buffer-list-renders-live-sessions-across-workspaces ()
   (let* ((root-dir (codex-ide-test--make-temp-project))
          (project-a (expand-file-name "alpha" root-dir))
-         (project-b (expand-file-name "beta" root-dir)))
+         (project-b (expand-file-name "beta" root-dir))
+         (request-count 0))
     (make-directory project-a t)
     (make-directory project-b t)
     (codex-ide-test-with-fixture root-dir
@@ -59,15 +60,14 @@
 					  (codex-ide-session-status session-a) "idle"
 					  (codex-ide-session-status session-b) "running")
 				    (cl-letf (((symbol-function 'codex-ide--thread-list-data)
-					       (lambda (session &optional _omit-thread-id)
-						 (cond
-						  ((equal (codex-ide-session-directory session) project-a)
-						   '(((id . "thread-alpha")
-						      (updatedAt . "stamp-alpha"))))
-						  ((equal (codex-ide-session-directory session) project-b)
-						   '(((id . "thread-beta")
-						      (updatedAt . "stamp-beta"))))
-						  (t nil))))
+					       (lambda (_session &optional _omit-thread-id &rest options)
+						 (setq request-count (1+ request-count))
+						 (should (equal (plist-get options :included-thread-ids)
+								'("thread-alpha" "thread-beta")))
+						 '(((id . "thread-alpha")
+						    (updatedAt . "stamp-alpha"))
+					   ((id . "thread-beta")
+					    (updatedAt . "stamp-beta")))))
 					      ((symbol-function 'codex-ide--format-thread-updated-at)
 					       (lambda (timestamp)
 						 (pcase timestamp
@@ -75,6 +75,7 @@
 						   ("stamp-beta" "1 hour ago")
 						   (_ "")))))
 				      (codex-ide-session-buffer-list))
+				    (should (= request-count 1))
 				    (with-current-buffer "*Codex Session Buffers*"
 				      (should (derived-mode-p 'codex-ide-session-buffer-list-mode))
 				      (should hl-line-mode)
@@ -98,6 +99,31 @@
 				      (should (string-match-p "Summarize session state" (buffer-string)))
 				      (should (string-match-p "Idle" (buffer-string)))
 				      (should (string-match-p "Running" (buffer-string)))))))))
+
+(ert-deftest codex-ide-session-buffer-list-batches-thread-metadata-ids-at-server-limit ()
+  (let* ((thread-ids (mapcar (lambda (number) (format "thread-%03d" number))
+                             (number-sequence 1 101)))
+         (sessions (mapcar (lambda (thread-id)
+                             (make-codex-ide-session
+                              :thread-id thread-id
+                              :directory "/tmp/project"))
+                           thread-ids))
+         (batches nil)
+         metadata)
+    (cl-letf (((symbol-function 'codex-ide--thread-list-data)
+               (lambda (_session &optional _omit-thread-id &rest options)
+                 (let ((thread-ids (plist-get options :included-thread-ids)))
+                   (push thread-ids batches)
+                   (mapcar (lambda (thread-id)
+                             `((id . ,thread-id)))
+                           thread-ids)))))
+      (setq metadata
+            (codex-ide-session-buffer-list--thread-metadata sessions)))
+    (setq batches (nreverse batches))
+    (should (equal (mapcar #'length batches) '(100 1)))
+    (should (= (hash-table-count metadata) 101))
+    (dolist (thread-id thread-ids)
+      (should (equal (alist-get 'id (gethash thread-id metadata)) thread-id)))))
 
 (ert-deftest codex-ide-session-buffer-list-delete-buffer-kills-session-at-point ()
   (let* ((root-dir (codex-ide-test--make-temp-project))

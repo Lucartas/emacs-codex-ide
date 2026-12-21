@@ -65,19 +65,24 @@
 (defun codex-ide-session-buffer-list--thread-metadata (sessions)
   "Return a hash table of thread metadata for SESSIONS.
 
-Keys are cons cells of the form `(DIRECTORY . THREAD-ID)'."
+Keys are thread IDs.  Requests include exact IDs in batches of at most
+`codex-ide-thread-list-max-included-thread-ids'."
   (let ((metadata (make-hash-table :test #'equal))
-        (loaded-directories (make-hash-table :test #'equal)))
-    (dolist (session sessions)
-      (let ((directory (codex-ide-session-directory session)))
-        (unless (gethash directory loaded-directories)
-          (puthash directory t loaded-directories)
-          (condition-case nil
-              (dolist (thread (codex-ide--thread-list-data session))
-                (puthash (cons directory (alist-get 'id thread))
-                         thread
-                         metadata))
-            (error nil)))))
+        (thread-ids
+         (seq-uniq
+          (delq nil (mapcar #'codex-ide-session-thread-id sessions)))))
+    (while thread-ids
+      (let ((batch (seq-take thread-ids
+                             codex-ide-thread-list-max-included-thread-ids)))
+        (condition-case nil
+            (dolist (thread
+                     (codex-ide--thread-list-data
+                      (car sessions)
+                      nil
+                      :included-thread-ids batch))
+              (puthash (alist-get 'id thread) thread metadata))
+          (error nil))
+        (setq thread-ids (nthcdr (length batch) thread-ids))))
     metadata))
 
 (defun codex-ide-session-buffer-list--entries ()
@@ -93,10 +98,9 @@ Keys are cons cells of the form `(DIRECTORY . THREAD-ID)'."
       (mapcar
        (lambda (session)
          (let* ((buffer (codex-ide-session-buffer session))
-                (directory (codex-ide-session-directory session))
                 (thread-id (codex-ide-session-thread-id session))
                 (thread (and thread-id
-                             (gethash (cons directory thread-id) thread-metadata)))
+                             (gethash thread-id thread-metadata)))
                 (updated (if thread
                              (codex-ide--format-thread-updated-at
                               (alist-get 'updatedAt thread))

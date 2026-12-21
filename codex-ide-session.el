@@ -97,7 +97,7 @@
           (codex-ide-usage-refresh-rate-limits refresh-session)))
       session))))
 
-(defconst codex-ide-minimum-codex-version "0.140.0"
+(defconst codex-ide-minimum-codex-version "0.171.0"
   "Minimum Codex CLI version required to start app-server.")
 
 (defun codex-ide--cli-version-output ()

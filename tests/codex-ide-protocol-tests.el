@@ -30,6 +30,29 @@
                        (regexp-quote "-32601")
                        (error-message-string err))))))))))
 
+(ert-deftest codex-ide-list-threads-uses-included-thread-ids-without-cwd ()
+  (let ((project-dir (codex-ide-test--make-temp-project))
+        (captured-params nil))
+    (codex-ide-test-with-fixture project-dir
+      (codex-ide-test-with-fake-processes
+        (let ((session (codex-ide--create-process-session))
+              (thread-ids '("thread-alpha" "thread-beta")))
+          (cl-letf (((symbol-function 'codex-ide--request-sync)
+                     (lambda (_session method params)
+                       (should (equal method "thread/list"))
+                       (setq captured-params params)
+                       '((data . [((id . "thread-alpha"))
+                                  ((id . "thread-beta"))])))))
+            (should (equal (codex-ide--list-threads
+                            session
+                            :included-thread-ids thread-ids)
+                           '(((id . "thread-alpha"))
+                             ((id . "thread-beta")))))
+            (should (equal captured-params
+                           `((limit . 2)
+                             (sortKey . "updated_at")
+                             (includedThreadIds . ,(vconcat thread-ids)))))))))))
+
 (provide 'codex-ide-protocol-tests)
 
 ;;; codex-ide-protocol-tests.el ends here

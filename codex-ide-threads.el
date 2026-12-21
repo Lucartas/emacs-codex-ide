@@ -218,13 +218,16 @@
              (format " [%s]" (codex-ide--thread-choice-short-id thread)))))
    candidates))
 
-(defun codex-ide--thread-list-data (&optional session omit-thread-id)
+(cl-defun codex-ide--thread-list-data (&optional session omit-thread-id
+                                                 &key included-thread-ids)
   "Return thread list data using SESSION.
-When OMIT-THREAD-ID is non-nil, exclude that thread from the result."
+When OMIT-THREAD-ID is non-nil, exclude that thread from the result.
+When INCLUDED-THREAD-IDS is non-nil, restrict the result to those IDs."
   (seq-remove
    (lambda (thread)
      (equal (alist-get 'id thread) omit-thread-id))
-   (codex-ide--list-threads session)))
+   (codex-ide--list-threads session
+                            :included-thread-ids included-thread-ids)))
 
 (defun codex-ide--pick-thread (&optional session omit-thread-id)
   "Prompt to select a thread for the current working directory using SESSION."
