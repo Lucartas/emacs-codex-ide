@@ -1818,6 +1818,75 @@
       (search-forward "$ echo hi")
       (should (invisible-p (match-beginning 0))))))
 
+(ert-deftest codex-ide-session-transcript-compact-keeps-review-results-visible ()
+  (with-temp-buffer
+    (codex-ide-session-mode)
+    (codex-ide-session-transcript-set-detail-level 'compact)
+    (let ((session (make-codex-ide-session
+                    :buffer (current-buffer)
+                    :directory default-directory
+                    :status "idle"
+                    :output-prefix-inserted t
+                    :item-states (make-hash-table :test 'equal)))
+          (item '((id . "review")
+                  (type . "exitedReviewMode")
+                  (review . "Finding text with `some-code`"))))
+      (setq-local codex-ide--session session)
+      (codex-ide--insert-input-prompt session "Draft with `plain-text`")
+      (codex-ide--handle-notification
+       session `((method . "item/completed") (params . ((item . ,item)))))
+      (codex-ide--append-item-detail-text (current-buffer) "Finding text\n")
+      (goto-char (point-min))
+      (search-forward "Review results")
+      (should (eq (get-text-property (match-beginning 0) 'face) 'bold))
+      (search-forward "Finding text")
+      (let ((review-start (match-beginning 0)))
+        (should (= review-start (line-beginning-position)))
+        (should-not (get-text-property review-start
+                                       codex-ide-transcript-detail-kind-property))
+        (search-forward "some-code")
+        (should (get-text-property (match-beginning 0) 'codex-ide-markdown))
+        (search-forward "Finding text")
+        (let ((detail-start (match-beginning 0)))
+          (should (equal (get-text-property
+                          review-start codex-ide-agent-item-type-property)
+                         "exitedReviewMode"))
+          (should (eq (get-text-property review-start 'face)
+                      'codex-ide-review-result-face))
+          (should (eq (get-text-property detail-start 'face)
+                      'codex-ide-item-detail-face))
+          (should-not (invisible-p review-start))
+          (should (invisible-p detail-start))
+          (codex-ide-session-transcript-set-detail-level 'standard)
+          (should-not (invisible-p review-start))
+          (should-not (invisible-p detail-start))
+          (codex-ide-session-transcript-set-detail-level 'compact)
+          (should-not (invisible-p review-start))
+          (should (invisible-p detail-start))
+          (should (equal (codex-ide--current-input session)
+                         "Draft with `plain-text`"))
+          (search-forward "plain-text")
+          (should-not (get-text-property (match-beginning 0)
+                                         'codex-ide-markdown)))))))
+
+(ert-deftest codex-ide-session-transcript-restores-review-results ()
+  (with-temp-buffer
+    (codex-ide-session-mode)
+    (codex-ide-session-transcript-set-detail-level 'compact)
+    (let ((session (make-codex-ide-session
+                    :buffer (current-buffer)
+                    :directory default-directory
+                    :status "idle"
+                    :item-states (make-hash-table :test 'equal))))
+      (setq-local codex-ide--session session)
+      (should (codex-ide--replay-stored-render-item
+               session '((id . "review")
+                         (type . "exitedReviewMode")
+                         (review . "Restored finding"))))
+      (goto-char (point-min))
+      (search-forward "Review results\n\nRestored finding")
+      (should-not (invisible-p (1- (point)))))))
+
 (ert-deftest codex-ide-session-transcript-compact-hides-background-detail-appends ()
   (with-temp-buffer
     (codex-ide-session-mode)
