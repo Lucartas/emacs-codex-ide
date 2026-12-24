@@ -231,6 +231,12 @@
           ,@(when include-turns
               '((includeTurns . t))))))
 
+(defun codex-ide--thread-compact-start (session)
+  "Request context compaction for SESSION's current thread."
+  (codex-ide--request-sync
+   session "thread/compact/start"
+   `((threadId . ,(codex-ide-session-thread-id session)))))
+
 (defun codex-ide--review-start (session target)
   "Start an app-server review for SESSION using typed TARGET data."
   (unless session

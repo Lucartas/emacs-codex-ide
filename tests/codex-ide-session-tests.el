@@ -4,6 +4,71 @@
 (require 'codex-ide-test-fixtures)
 (require 'codex-ide)
 
+(ert-deftest codex-ide-compact-waits-for-the-turn-and-preserves-the-draft ()
+  (codex-ide-test-with-fake-processes
+    (with-temp-buffer
+      (codex-ide-session-mode)
+      (let ((session (make-codex-ide-session
+                      :buffer (current-buffer)
+                      :directory default-directory
+                      :process (make-pipe-process :name "compaction-test")
+                      :pending-requests (make-hash-table)
+                      :thread-id "thread-1"
+                      :status "idle"))
+            (draft "Unsent draft")
+            requests)
+        (setq-local codex-ide--session session)
+        (codex-ide--insert-input-prompt session draft)
+        (cl-letf (((symbol-function 'codex-ide--request-sync)
+                   (lambda (&rest args)
+                     (push args requests)
+                     nil)))
+          (codex-ide-compact)
+          (should (equal requests
+                         (list (list session "thread/compact/start"
+                                     '((threadId . "thread-1"))))))
+          (should-not (codex-ide-session-current-turn-id session))
+          (should-error (codex-ide-compact) :type 'user-error)
+          (should-error (codex-ide-submit) :type 'user-error)
+          (should (equal (codex-ide--current-input session) draft))
+          (codex-ide--handle-notification
+           session '((method . "turn/started")
+                     (params . ((threadId . "thread-1")
+                                (model . "test-model")
+                                (turn . ((id . "compaction-turn")))))))
+          (should-not (codex-ide--compaction-start-pending-p session))
+          (should-error (codex-ide-compact) :type 'user-error)
+          (codex-ide-interrupt)
+          (should (equal (nth 1 (car requests)) "turn/interrupt"))
+          (codex-ide--handle-notification
+           session '((method . "turn/completed")
+                     (params . ((threadId . "thread-1")
+                                (turn . ((id . "compaction-turn")
+                                         (status . "interrupted")))))))
+          (should (equal (codex-ide--current-input session) draft))
+          (should-not (codex-ide-session-current-turn-id session))
+          (should-not (string-search "Compacted conversation context" (buffer-string))))))))
+
+(ert-deftest codex-ide-compact-allows-retry-after-request-failure ()
+  (codex-ide-test-with-fake-processes
+    (with-temp-buffer
+      (let ((session (make-codex-ide-session
+                      :buffer (current-buffer)
+                      :process (make-pipe-process :name "compaction-test")))
+            (reject-request t))
+        (setq-local codex-ide--session session)
+        (cl-letf (((symbol-function 'codex-ide--request-sync)
+                   (lambda (&rest _)
+                     (when reject-request
+                       (error "Compaction request failed")))))
+          (should-error (codex-ide-compact) :type 'user-error)
+          (setf (codex-ide-session-thread-id session) "thread-1")
+          (should-error (codex-ide-compact) :type 'error)
+          (should-not (codex-ide--compaction-start-pending-p session))
+          (setq reject-request nil)
+          (codex-ide-compact)
+          (should (codex-ide--compaction-start-pending-p session)))))))
+
 (ert-deftest codex-ide-startup-rejects-older-cli-before-launch ()
   (codex-ide-test-with-fixture (codex-ide-test--make-temp-project)
     (dolist (output '("codex-cli 0.170.9" "codex-cli 0.171.0-alpha.1"))

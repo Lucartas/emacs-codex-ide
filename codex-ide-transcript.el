@@ -6402,6 +6402,7 @@ compatibility with older app-server payloads and global notifications."
           "Skills changed; refreshing skill completion cache")
          (codex-ide-mention-refresh-skill-cache-after-change session))
 	("turn/started"
+         (codex-ide--session-metadata-put session :compaction-start-deadline nil)
 	 (codex-ide--remember-reasoning-effort session params)
 	 (codex-ide--remember-or-request-model-name session params)
 	 (codex-ide--check-reported-turn-config
@@ -6596,6 +6597,8 @@ compatibility with older app-server payloads and global notifications."
            (if (alist-get 'will-retry info)
                (codex-ide--handle-retryable-notification-error session info)
              (progn
+               (codex-ide--session-metadata-put
+                session :compaction-start-deadline nil)
                (codex-ide--render-session-error
 		session
 		(list message (alist-get 'http-status info))
@@ -7308,13 +7311,13 @@ LOCAL-IMAGES and IMAGE-DETAIL are forwarded to the queued turn payload."
                   (apply orig-minibuffer-message format-string args))))
        ,@body)))
 
-(defun codex-ide--restore-input-prompt-after-slash-command (session)
-  "Restore SESSION's empty input prompt after a slash command completes."
+(defun codex-ide--restore-input-prompt-after-slash-command (session &optional text)
+  "Restore SESSION's input prompt after a slash command, with optional TEXT."
   (let ((buffer (codex-ide-session-buffer session)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (unless (codex-ide--input-prompt-active-p session)
-          (codex-ide--insert-input-prompt session nil))
+          (codex-ide--insert-input-prompt session text))
         (codex-ide-session-mode-sync-slash-command-minor-mode session)))))
 
 (defun codex-ide--submit-slash-command (session prompt)
@@ -7351,7 +7354,7 @@ Return non-nil when PROMPT was a slash command."
           session
           "Slash command submission failed: %s"
           (error-message-string err))
-         (codex-ide--reopen-input-after-submit-error session prompt err)
+         (codex-ide--restore-input-prompt-after-slash-command session prompt)
          (signal (car err) (cdr err)))))))
 
 (defun codex-ide--submit-prompt-to-session
@@ -7386,6 +7389,8 @@ When SUPPRESS-CONTEXT is non-nil, omit Emacs session and prompt context."
                   image-detail)))))
       (setq prompt-to-send (codex-ide--prompt-for-submission session prompt))
       (unless (codex-ide--submit-slash-command session prompt-to-send)
+        (when (codex-ide--compaction-start-pending-p session)
+          (user-error "Codex context compaction is still starting"))
         (unless thread-id
           (user-error "Codex session has no active thread"))
         (codex-ide--ensure-submittable-prompt

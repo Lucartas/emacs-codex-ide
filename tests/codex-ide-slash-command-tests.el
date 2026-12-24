@@ -33,7 +33,7 @@
        (setq this-command previous-command))))
 
 (ert-deftest codex-ide-slash-command-default-registry-contains-session-commands ()
-  (dolist (name '("agent" "buffers" "diff" "fast" "loop" "model"
+  (dolist (name '("agent" "buffers" "compact" "diff" "fast" "loop" "model"
                   "reasoning" "review" "sessions" "subagents"))
     (should (member name (codex-ide-slash-command-names))))
   (should (eq (codex-ide-slash-command-entry-command
@@ -78,6 +78,15 @@
     (should (eq (codex-ide-slash-command-entry-command
                  (codex-ide-slash-command-lookup "subagents"))
                 'codex-ide-agent-picker))))
+
+(ert-deftest codex-ide-slash-command-reload-adds-compact-to-old-defaults ()
+  (let ((codex-ide-slash-commands
+         (remove (assoc "compact" codex-ide-slash-command--defaults)
+                 codex-ide-slash-command--defaults)))
+    (load "codex-ide-slash-command.el" nil t)
+    (should (eq (codex-ide-slash-command-entry-command
+                 (codex-ide-slash-command-lookup "compact"))
+                #'codex-ide-compact))))
 
 (ert-deftest codex-ide-slash-command-dispatches-known-command ()
   (let ((codex-ide-slash-commands
@@ -435,6 +444,60 @@
                      (buffer-string)))
         (should (codex-ide--input-prompt-active-p session))
         (should (string-empty-p (codex-ide--current-input session)))))))
+
+(ert-deftest codex-ide-submit-compact-preserves-pending-local-images ()
+  (let* ((project-dir (codex-ide-test--make-temp-project))
+         (image-path (codex-ide-test--make-project-file
+                      project-dir "screenshot.png" "fake-png")))
+    (codex-ide-test-with-fixture project-dir
+      (codex-ide-test-with-fake-processes
+        (with-temp-buffer
+          (codex-ide-session-mode)
+          (let ((session (make-codex-ide-session
+                          :buffer (current-buffer)
+                          :directory default-directory
+                          :process (make-pipe-process :name "compaction-test")
+                          :thread-id "thread-1"
+                          :status "idle"))
+                requests)
+            (setq-local codex-ide--session session)
+            (codex-ide--insert-input-prompt session "/compact")
+            (codex-ide--add-pending-local-image session image-path)
+            (cl-letf (((symbol-function 'codex-ide--request-sync)
+                       (lambda (_session method _params)
+                         (push method requests)
+                         nil)))
+              (codex-ide-submit))
+            (should (equal requests '("thread/compact/start")))
+            (should (equal (codex-ide--pending-local-images session)
+                           (list image-path)))
+            (should (string-empty-p (codex-ide--current-input session)))
+            (should (string-search "Requested Codex context compaction" (buffer-string)))
+            (should-not (string-search "Compacted conversation context" (buffer-string)))))))))
+
+(ert-deftest codex-ide-submit-compact-rejection-preserves-the-running-turn ()
+  (codex-ide-test-with-fake-processes
+    (with-temp-buffer
+      (codex-ide-session-mode)
+      (let* ((item-states (make-hash-table :test 'equal))
+             (session (make-codex-ide-session
+                       :buffer (current-buffer)
+                       :directory default-directory
+                       :process (make-pipe-process :name "compaction-test")
+                       :thread-id "thread-1"
+                       :current-turn-id "turn-1"
+                       :output-prefix-inserted t
+                       :item-states item-states
+                       :status "running")))
+        (setq-local codex-ide--session session)
+        (codex-ide--insert-input-prompt session "/compact")
+        (cl-letf (((symbol-function 'codex-ide--request-sync)
+                   (lambda (&rest _) (ert-fail "Unexpected app-server request"))))
+          (should-error (codex-ide-submit) :type 'user-error))
+        (should (equal (codex-ide-session-current-turn-id session) "turn-1"))
+        (should (equal (codex-ide-session-status session) "running"))
+        (should (eq (codex-ide-session-item-states session) item-states))
+        (should (equal (codex-ide--current-input session) "/compact"))))))
 
 (ert-deftest codex-ide-submit-slash-command-preserves-pending-local-images ()
   (let* ((project-dir (codex-ide-test--make-temp-project))

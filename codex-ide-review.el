@@ -53,6 +53,8 @@ Use `C-c C-c' to start the review and `C-c C-k' to cancel it."
     (user-error "The current session has no active Codex thread"))
   (when (codex-ide-session-current-turn-id session)
     (user-error "Cannot start a review while a turn is running"))
+  (when (codex-ide--compaction-start-pending-p session)
+    (user-error "Codex context compaction is still starting"))
   session)
 
 (defun codex-ide-review--current-session ()
