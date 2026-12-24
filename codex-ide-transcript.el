@@ -4141,8 +4141,6 @@ COMMAND-ANALYSIS may supply the analysis for a command execution item."
       ("fileChange"
        (let ((count (length (or (alist-get 'changes item) '()))))
          (format "Prepared %d file change%s" count (if (= count 1) "" "s"))))
-      ("contextCompaction"
-       "Compacted conversation context")
       ("imageView"
        (format "Viewed image %s" (or (alist-get 'path item) "")))
       ("enteredReviewMode"
@@ -4810,6 +4808,13 @@ When COMPLETION is non-nil, render completion-specific state details."
                        (not (string-empty-p diff-text)))
                   diff-text
                 streamed-diff)))))
+        ("contextCompaction"
+         (unless (codex-ide-session-output-prefix-inserted session)
+           (codex-ide--begin-turn-display session))
+         (codex-ide--clear-pending-output-indicator session)
+         (codex-ide--ensure-output-spacing buffer)
+         (codex-ide--append-agent-text
+          buffer "* Compacted conversation context\n" 'codex-ide-item-summary-face))
         ("exitedReviewMode"
          (codex-ide--render-review-result session (alist-get 'review item)))))
     (codex-ide--clear-item-state session item-id)))
@@ -5291,7 +5296,8 @@ Each entry is either (:shell COMMAND) or (:detail TEXT)."
   (let* ((item (codex-ide--normalized-stored-render-item item))
          (item-type (alist-get 'type item))
          (item-id (alist-get 'id item)))
-    (when (or (member item-type '("commandExecution" "exitedReviewMode"))
+    (when (or (member item-type '("commandExecution" "contextCompaction"
+                                 "exitedReviewMode"))
               (codex-ide--summarize-item-start item))
       (when (equal item-type "fileChange")
         (codex-ide--put-current-turn-file-change session item-id item))

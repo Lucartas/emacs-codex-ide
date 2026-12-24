@@ -1869,6 +1869,37 @@
           (should-not (get-text-property (match-beginning 0)
                                          'codex-ide-markdown)))))))
 
+(ert-deftest codex-ide-session-transcript-renders-compaction-on-completion ()
+  (with-temp-buffer
+    (codex-ide-session-mode)
+    (let ((session (make-codex-ide-session
+                    :buffer (current-buffer)
+                    :directory default-directory
+                    :status "idle"))
+          (item '((id . "compaction") (type . "contextCompaction"))))
+      (setq-local codex-ide--session session)
+      (codex-ide--handle-notification
+       session `((method . "item/started") (params . ((item . ,item)))))
+      (should-not (string-match-p "Compacted conversation context" (buffer-string)))
+      (codex-ide--handle-notification
+       session `((method . "item/completed") (params . ((item . ,item)))))
+      (goto-char (point-min))
+      (should (search-forward "* Compacted conversation context" nil t))
+      (should-not (search-forward "* Compacted conversation context" nil t)))))
+
+(ert-deftest codex-ide-session-transcript-restores-compaction ()
+  (with-temp-buffer
+    (codex-ide-session-mode)
+    (let ((session (make-codex-ide-session
+                    :buffer (current-buffer)
+                    :directory default-directory
+                    :status "idle")))
+      (setq-local codex-ide--session session)
+      (should (codex-ide--replay-stored-render-item
+               session '((id . "compaction") (type . "contextCompaction"))))
+      (goto-char (point-min))
+      (should (search-forward "* Compacted conversation context" nil t)))))
+
 (ert-deftest codex-ide-session-transcript-restores-review-results ()
   (with-temp-buffer
     (codex-ide-session-mode)
