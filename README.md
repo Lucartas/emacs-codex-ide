@@ -118,6 +118,13 @@ Key bindings:
 - `M-p` and `M-n` cycle prompt history while point is in the active prompt.
 - `TAB` and `S-TAB` move between clickable buttons and file links.
 
+### Compacting conversation context
+
+Run `/compact`, `M-x codex-ide-compact`, or press `k` under **Session** in
+`M-x codex-ide-menu` from a session buffer. Codex compacts the model context of
+the current idle thread. The Emacs transcript and any unsent prompt or
+attachments are preserved. The transcript reports when compaction completes.
+
 ### Reviewing changes
 
 Run `/review` in a Codex session and choose a target:

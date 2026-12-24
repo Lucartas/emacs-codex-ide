@@ -37,6 +37,7 @@
 
 (autoload 'codex-ide-session-buffer-list "codex-ide-session-buffer-list"
   "Show a tabulated list of live Codex session buffers." t)
+(autoload 'codex-ide-compact "codex-ide-session" nil t)
 (autoload 'codex-ide-status "codex-ide-status-mode"
   "Show the Codex status buffer for the current project." t)
 (autoload 'codex-ide-session-diff-open "codex-ide-diff-view"
@@ -459,6 +460,8 @@
 			   ("S" "Steer active turn" codex-ide-steer
 			    :if codex-ide--in-session-buffer-p)
 			   ("Q" "Queue next turn" codex-ide-queue
+			    :if codex-ide--in-session-buffer-p)
+			   ("k" "Compact conversation context" codex-ide-compact
 			    :if codex-ide--in-session-buffer-p)
 			   ("c" "Continue most recent" codex-ide-continue)
 			   ("s" "Start new" codex-ide)
