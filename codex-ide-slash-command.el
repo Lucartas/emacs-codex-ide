@@ -50,10 +50,14 @@
   '("review" codex-ide-review "Review changes against a selected target.")
   "Default slash command entry for starting a review.")
 
-(defconst codex-ide-slash-command--defaults
+(defconst codex-ide-slash-command--compact-entry
+  '("compact" codex-ide-compact "Compact the current conversation context.")
+  "Default slash command entry for compacting conversation context.")
+
+(defcustom codex-ide-slash-commands
   `(,codex-ide-slash-command--agent-entry
     ("buffers" codex-ide-session-buffer-list "List live Codex session buffers.")
-    ("compact" codex-ide-compact "Compact the current conversation context.")
+    ,codex-ide-slash-command--compact-entry
     ("diff" codex-ide-session-diff-open "Open the session diff view.")
     ("fast" codex-ide-slash-command-toggle-fast
      "Toggle fast mode for this session.")
@@ -65,10 +69,6 @@
      "Set the reasoning effort for this session.")
     ("sessions" codex-ide-status "Open the Codex session status buffer.")
     ,codex-ide-slash-command--subagents-entry)
-  "Default prompt slash commands.")
-
-(defcustom codex-ide-slash-commands
-  codex-ide-slash-command--defaults
   "Slash command registry.
 
 Each entry is a list of the form (NAME COMMAND DESCRIPTION), where NAME is the
@@ -79,11 +79,18 @@ symbol, and DESCRIPTION is shown in completion annotations."
                        (string :tag "Description")))
   :group 'codex-ide-slash-command)
 
-;; Loading the file again keeps the existing value of the defcustom.
-(when (equal codex-ide-slash-commands
-             (remove (assoc "compact" codex-ide-slash-command--defaults)
-                     codex-ide-slash-command--defaults))
-  (setq codex-ide-slash-commands codex-ide-slash-command--defaults))
+(defun codex-ide-slash-command--ensure-core-compact-entry ()
+  "Ensure the compact slash command is present after reloading older defaults."
+  (when (and (not (assoc "compact" codex-ide-slash-commands))
+             (assoc "buffers" codex-ide-slash-commands)
+             (assoc "diff" codex-ide-slash-commands)
+             (assoc "sessions" codex-ide-slash-commands))
+    (setq codex-ide-slash-commands
+          (append codex-ide-slash-commands
+                  (list codex-ide-slash-command--compact-entry))))
+  codex-ide-slash-commands)
+
+(codex-ide-slash-command--ensure-core-compact-entry)
 
 (defun codex-ide-slash-command--ensure-core-loop-entry ()
   "Ensure `/loop' is present after reloading older core command defaults."

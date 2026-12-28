@@ -81,12 +81,26 @@
 
 (ert-deftest codex-ide-slash-command-reload-adds-compact-to-old-defaults ()
   (let ((codex-ide-slash-commands
-         (remove (assoc "compact" codex-ide-slash-command--defaults)
-                 codex-ide-slash-command--defaults)))
+         '(("agent" codex-ide-agent-picker "Switch agents.")
+           ("buffers" codex-ide-session-buffer-list "List buffers.")
+           ("diff" codex-ide-session-diff-open "Show diff.")
+           ("fast" codex-ide-slash-command-toggle-fast "Toggle fast mode.")
+           ("loop" codex-ide-loop-jump-or-create "Open loop.")
+           ("model" codex-ide-slash-command-set-model "Set model.")
+           ("reasoning" codex-ide-slash-command-set-reasoning-effort "Set effort.")
+           ("sessions" codex-ide-status "List sessions.")
+           ("subagents" codex-ide-agent-picker "Switch agents.")
+           ("review" codex-ide-review "Review changes.")
+           ("custom" ignore "A custom command."))))
     (load "codex-ide-slash-command.el" nil t)
     (should (eq (codex-ide-slash-command-entry-command
                  (codex-ide-slash-command-lookup "compact"))
-                #'codex-ide-compact))))
+                #'codex-ide-compact))
+    (should (assoc "custom" codex-ide-slash-commands))
+    (codex-ide-slash-command--ensure-core-compact-entry)
+    (should (= (cl-count "compact" codex-ide-slash-commands
+                         :key #'car :test #'equal)
+               1))))
 
 (ert-deftest codex-ide-slash-command-dispatches-known-command ()
   (let ((codex-ide-slash-commands
