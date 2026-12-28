@@ -524,6 +524,12 @@ current buffer's project directory."
     (puthash session metadata codex-ide--session-metadata)
     value))
 
+(defun codex-ide--compaction-start-pending-p (session)
+  "Return non-nil while SESSION is waiting for a requested compaction turn."
+  (when-let* ((deadline (codex-ide--session-metadata-get
+                         session :compaction-start-deadline)))
+    (> deadline (float-time))))
+
 (defun codex-ide--item-state (&optional session item-id)
   "Return tracked state for ITEM-ID in SESSION."
   (setq session (or session (codex-ide--get-default-session-for-current-buffer)))

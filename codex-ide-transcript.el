@@ -4141,8 +4141,6 @@ COMMAND-ANALYSIS may supply the analysis for a command execution item."
       ("fileChange"
        (let ((count (length (or (alist-get 'changes item) '()))))
          (format "Prepared %d file change%s" count (if (= count 1) "" "s"))))
-      ("contextCompaction"
-       "Compacted conversation context")
       ("imageView"
        (format "Viewed image %s" (or (alist-get 'path item) "")))
       ("enteredReviewMode"
@@ -4479,8 +4477,9 @@ When COMPLETION is non-nil, render completion-specific state details."
           buffer
           (codex-ide--item-detail-line path)))))))
 
-(defun codex-ide--render-item-start (&optional session item)
-  "Render a newly started ITEM for SESSION."
+(defun codex-ide--render-item-start (&optional session item started-at-ms)
+  "Render a newly started ITEM for SESSION.
+STARTED-AT-MS is the server timestamp from the item notification."
   (setq session (or session (codex-ide--get-default-session-for-current-buffer)))
   (let* ((buffer (codex-ide-session-buffer session))
          (item-id (alist-get 'id item))
@@ -4491,6 +4490,10 @@ When COMPLETION is non-nil, render completion-specific state details."
          (summary (codex-ide--summarize-item-start item command-analysis))
          (existing-state (copy-sequence
                           (or (codex-ide--item-state session item-id) '()))))
+    (when (and (equal item-type "contextCompaction")
+               (integerp started-at-ms))
+      (codex-ide--put-item-state
+       session item-id (plist-put existing-state :started-at-ms started-at-ms)))
     (let ((codex-ide--current-agent-item-type item-type))
       (when summary
         (unless (codex-ide-session-output-prefix-inserted session)
@@ -4699,8 +4702,9 @@ When COMPLETION is non-nil, render completion-specific state details."
         (with-current-buffer buffer
           (codex-ide--maybe-render-markdown-region (car range) (cdr range) t))))))
 
-(defun codex-ide--render-item-completion (&optional session item)
-  "Render any completion-only details for ITEM in SESSION."
+(defun codex-ide--render-item-completion (&optional session item completed-at-ms)
+  "Render any completion-only details for ITEM in SESSION.
+COMPLETED-AT-MS is the server timestamp from the item notification."
   (setq session (or session (codex-ide--get-default-session-for-current-buffer)))
   (let* ((item-id (alist-get 'id item))
          (buffer (codex-ide-session-buffer session))
@@ -4810,6 +4814,23 @@ When COMPLETION is non-nil, render completion-specific state details."
                        (not (string-empty-p diff-text)))
                   diff-text
                 streamed-diff)))))
+        ("contextCompaction"
+         (unless (codex-ide-session-output-prefix-inserted session)
+           (codex-ide--begin-turn-display session))
+         (codex-ide--clear-pending-output-indicator session)
+         (codex-ide--ensure-output-spacing buffer)
+         (let* ((started-at (or (plist-get state :started-at-ms)
+                                (alist-get 'startedAtMs item)))
+                (completed-at (or completed-at-ms
+                                  (alist-get 'completedAtMs item)))
+                (duration (when (and (integerp started-at)
+                                     (integerp completed-at)
+                                     (>= completed-at started-at))
+                            (format " · %.1fs"
+                                    (/ (- completed-at started-at) 1000.0)))))
+           (codex-ide--append-agent-text
+            buffer (concat "* Compacted conversation context" duration "\n")
+            'codex-ide-item-summary-face)))
         ("exitedReviewMode"
          (codex-ide--render-review-result session (alist-get 'review item)))))
     (codex-ide--clear-item-state session item-id)))
@@ -5291,7 +5312,8 @@ Each entry is either (:shell COMMAND) or (:detail TEXT)."
   (let* ((item (codex-ide--normalized-stored-render-item item))
          (item-type (alist-get 'type item))
          (item-id (alist-get 'id item)))
-    (when (or (member item-type '("commandExecution" "exitedReviewMode"))
+    (when (or (member item-type '("commandExecution" "contextCompaction"
+                                 "exitedReviewMode"))
               (codex-ide--summarize-item-start item))
       (when (equal item-type "fileChange")
         (codex-ide--put-current-turn-file-change session item-id item))
@@ -6396,6 +6418,7 @@ compatibility with older app-server payloads and global notifications."
           "Skills changed; refreshing skill completion cache")
          (codex-ide-mention-refresh-skill-cache-after-change session))
 	("turn/started"
+         (codex-ide--session-metadata-put session :compaction-start-deadline nil)
 	 (codex-ide--remember-reasoning-effort session params)
 	 (codex-ide--remember-or-request-model-name session params)
 	 (codex-ide--check-reported-turn-config
@@ -6458,7 +6481,8 @@ compatibility with older app-server payloads and global notifications."
               (alist-get 'id item)
               item)
              (codex-ide-session-diff-note-session-updated session))
-           (codex-ide--render-item-start session item)))
+           (codex-ide--render-item-start
+            session item (alist-get 'startedAtMs params))))
 	("item/agentMessage/delta"
 	 (let ((item-id (alist-get 'itemId params))
                (delta (or (alist-get 'delta params) "")))
@@ -6555,7 +6579,8 @@ compatibility with older app-server payloads and global notifications."
               (alist-get 'id item)
               item)
              (codex-ide-session-diff-note-session-updated session))
-           (codex-ide--render-item-completion session item)))
+           (codex-ide--render-item-completion
+            session item (alist-get 'completedAtMs params))))
 	("turn/completed"
 	 (let ((interrupted (codex-ide-session-interrupt-requested session))
                (turn-id (codex-ide-session-current-turn-id session)))
@@ -6590,6 +6615,8 @@ compatibility with older app-server payloads and global notifications."
            (if (alist-get 'will-retry info)
                (codex-ide--handle-retryable-notification-error session info)
              (progn
+               (codex-ide--session-metadata-put
+                session :compaction-start-deadline nil)
                (codex-ide--render-session-error
 		session
 		(list message (alist-get 'http-status info))
@@ -7302,13 +7329,13 @@ LOCAL-IMAGES and IMAGE-DETAIL are forwarded to the queued turn payload."
                   (apply orig-minibuffer-message format-string args))))
        ,@body)))
 
-(defun codex-ide--restore-input-prompt-after-slash-command (session)
-  "Restore SESSION's empty input prompt after a slash command completes."
+(defun codex-ide--restore-input-prompt-after-slash-command (session &optional text)
+  "Restore SESSION's input prompt after a slash command, with optional TEXT."
   (let ((buffer (codex-ide-session-buffer session)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (unless (codex-ide--input-prompt-active-p session)
-          (codex-ide--insert-input-prompt session nil))
+          (codex-ide--insert-input-prompt session text))
         (codex-ide-session-mode-sync-slash-command-minor-mode session)))))
 
 (defun codex-ide--submit-slash-command (session prompt)
@@ -7345,7 +7372,7 @@ Return non-nil when PROMPT was a slash command."
           session
           "Slash command submission failed: %s"
           (error-message-string err))
-         (codex-ide--reopen-input-after-submit-error session prompt err)
+         (codex-ide--restore-input-prompt-after-slash-command session prompt)
          (signal (car err) (cdr err)))))))
 
 (defun codex-ide--submit-prompt-to-session
@@ -7380,6 +7407,8 @@ When SUPPRESS-CONTEXT is non-nil, omit Emacs session and prompt context."
                   image-detail)))))
       (setq prompt-to-send (codex-ide--prompt-for-submission session prompt))
       (unless (codex-ide--submit-slash-command session prompt-to-send)
+        (when (codex-ide--compaction-start-pending-p session)
+          (user-error "Codex context compaction is still starting"))
         (unless thread-id
           (user-error "Codex session has no active thread"))
         (codex-ide--ensure-submittable-prompt

@@ -20,6 +20,7 @@
 (autoload 'codex-ide-session-buffer-list "codex-ide-session-buffer-list" nil t)
 (autoload 'codex-ide-session-diff-open "codex-ide-diff-view" nil t)
 (autoload 'codex-ide-agent-picker "codex-ide-session" nil t)
+(autoload 'codex-ide-compact "codex-ide-session" nil t)
 (autoload 'codex-ide-loop-jump-or-create "codex-ide-loop" nil t)
 (autoload 'codex-ide-review "codex-ide-review" nil t)
 (autoload 'codex-ide-status "codex-ide-status-mode" nil t)
@@ -49,9 +50,14 @@
   '("review" codex-ide-review "Review changes against a selected target.")
   "Default slash command entry for starting a review.")
 
+(defconst codex-ide-slash-command--compact-entry
+  '("compact" codex-ide-compact "Compact the current conversation context.")
+  "Default slash command entry for compacting conversation context.")
+
 (defcustom codex-ide-slash-commands
   `(,codex-ide-slash-command--agent-entry
     ("buffers" codex-ide-session-buffer-list "List live Codex session buffers.")
+    ,codex-ide-slash-command--compact-entry
     ("diff" codex-ide-session-diff-open "Open the session diff view.")
     ("fast" codex-ide-slash-command-toggle-fast
      "Toggle fast mode for this session.")
@@ -72,6 +78,19 @@ symbol, and DESCRIPTION is shown in completion annotations."
                        (function :tag "Interactive command")
                        (string :tag "Description")))
   :group 'codex-ide-slash-command)
+
+(defun codex-ide-slash-command--ensure-core-compact-entry ()
+  "Ensure the compact slash command is present after reloading older defaults."
+  (when (and (not (assoc "compact" codex-ide-slash-commands))
+             (assoc "buffers" codex-ide-slash-commands)
+             (assoc "diff" codex-ide-slash-commands)
+             (assoc "sessions" codex-ide-slash-commands))
+    (setq codex-ide-slash-commands
+          (append codex-ide-slash-commands
+                  (list codex-ide-slash-command--compact-entry))))
+  codex-ide-slash-commands)
+
+(codex-ide-slash-command--ensure-core-compact-entry)
 
 (defun codex-ide-slash-command--ensure-core-loop-entry ()
   "Ensure `/loop' is present after reloading older core command defaults."

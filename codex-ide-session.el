@@ -51,6 +51,7 @@
 
 (defvar codex-ide-cli-path)
 (defvar codex-ide-cli-extra-flags)
+(defvar codex-ide-request-timeout)
 (defvar codex-ide-new-session-split)
 (defvar codex-ide-display-buffer-pop-up-action)
 (defvar codex-ide--display-buffer-other-window-pop-up-action)
@@ -949,6 +950,33 @@ protocol requests such as thread listing."
                   codex-ide-display-buffer-pop-up-action)))
     (codex-ide--ensure-input-prompt session)
     session))
+
+;;;###autoload
+(defun codex-ide-compact ()
+  "Request conversation context compaction for the current Codex thread."
+  (interactive)
+  (let* ((session (codex-ide--session-for-current-project))
+         (thread-id (codex-ide-session-thread-id session)))
+    (unless (and (stringp thread-id) (not (string-empty-p thread-id)))
+      (user-error "The current session has no active Codex thread"))
+    (when (codex-ide-session-current-turn-id session)
+      (user-error "Cannot compact context while a turn is running"))
+    (when (codex-ide--compaction-start-pending-p session)
+      (user-error "Codex context compaction is already starting"))
+    (let ((deadline (+ (float-time) codex-ide-request-timeout))
+          accepted)
+      (codex-ide--session-metadata-put session :compaction-start-deadline deadline)
+      (unwind-protect
+          (progn
+            (codex-ide--thread-compact-start session)
+            (setq accepted t))
+        ;; Notifications can arrive before the synchronous reply.
+        (when (eq deadline (codex-ide--session-metadata-get
+                            session :compaction-start-deadline))
+          (codex-ide--session-metadata-put
+           session :compaction-start-deadline
+           (when accepted (+ (float-time) codex-ide-request-timeout))))))
+    (message "Requested Codex context compaction")))
 
 ;;;###autoload
 (defun codex-ide-interrupt ()

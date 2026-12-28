@@ -1869,6 +1869,55 @@
           (should-not (get-text-property (match-beginning 0)
                                          'codex-ide-markdown)))))))
 
+(ert-deftest codex-ide-session-transcript-renders-compaction-on-completion ()
+  (dolist (timing '((10000 14200 " · 4.2s")
+                    (10000 nil "")
+                    (nil 14200 "")
+                    (nil nil "")
+                    (10000 9000 "")))
+    (pcase-let ((`(,started-at ,completed-at ,suffix) timing))
+      (with-temp-buffer
+        (codex-ide-session-mode)
+        (let ((session (make-codex-ide-session
+                        :buffer (current-buffer)
+                        :directory default-directory
+                        :item-states (make-hash-table :test 'equal)
+                        :status "idle"))
+              (item '((id . "compaction") (type . "contextCompaction")))
+              (label "* Compacted conversation context"))
+          (setq-local codex-ide--session session)
+          (codex-ide--handle-notification
+           session `((method . "item/started")
+                     (params (item . ,item)
+                             ,@(when started-at
+                                 `((startedAtMs . ,started-at))))))
+          (should-not (string-search label (buffer-string)))
+          (codex-ide--handle-notification
+           session `((method . "item/completed")
+                     (params (item . ,item)
+                             ,@(when completed-at
+                                 `((completedAtMs . ,completed-at))))))
+          (goto-char (point-min))
+          (should (search-forward (concat label suffix "\n") nil t))
+          (should-not (search-forward label nil t)))))))
+
+(ert-deftest codex-ide-session-transcript-restores-compaction ()
+  (with-temp-buffer
+    (codex-ide-session-mode)
+    (let ((session (make-codex-ide-session
+                    :buffer (current-buffer)
+                    :directory default-directory
+                    :status "idle")))
+      (setq-local codex-ide--session session)
+      (should (codex-ide--replay-stored-render-item
+               session '((id . "compaction") (type . "contextCompaction"))))
+      (should (codex-ide--replay-stored-render-item
+               session '((id . "timed-compaction") (type . "contextCompaction")
+                         (startedAtMs . 10000) (completedAtMs . 14200))))
+      (goto-char (point-min))
+      (should (search-forward "* Compacted conversation context\n" nil t))
+      (should (search-forward "* Compacted conversation context · 4.2s\n" nil t)))))
+
 (ert-deftest codex-ide-session-transcript-restores-review-results ()
   (with-temp-buffer
     (codex-ide-session-mode)
