@@ -5022,9 +5022,60 @@ Return non-nil when BUFFER is a Codex transcript and the reveal was handled."
    'error)
   (codex-ide--insert-input-prompt session prompt))
 
-(defun codex-ide--finish-turn (&optional session closing-note)
+(defun codex-ide--format-turn-duration (duration-ms)
+  "Return a compact display string for turn DURATION-MS."
+  (when (and (numberp duration-ms) (>= duration-ms 0))
+    (if (< duration-ms 1000)
+        "<1s"
+      (let* ((seconds (floor (/ duration-ms 1000)))
+             (hours (/ seconds 3600))
+             (minutes (/ (% seconds 3600) 60))
+             (remainder (% seconds 60)))
+        (cond
+         ((> hours 0)
+          (concat (format "%dh" hours)
+                  (if (> minutes 0) (format " %dm" minutes) "")
+                  (if (> remainder 0) (format " %ds" remainder) "")))
+         ((> minutes 0)
+          (concat (format "%dm" minutes)
+                  (if (> remainder 0) (format " %ds" remainder) "")))
+         (t (format "%ds" seconds)))))))
+
+(defun codex-ide--format-turn-completion-time (timestamp)
+  "Return a local completion-time label for Unix TIMESTAMP."
+  (when (numberp timestamp)
+    (let* ((time (seconds-to-time timestamp))
+           (date (format-time-string "%Y-%m-%d" time))
+           (clock (format-time-string "%H:%M" time)))
+      (format "done %s"
+              (if (equal date (format-time-string "%Y-%m-%d"))
+                  clock
+                (format "%s %s" date clock))))))
+
+(defun codex-ide--turn-completion-metadata (turn &optional server-started-at)
+  "Return formatted completion metadata from TURN's server timing fields.
+Use SERVER-STARTED-AT from turn/started if TURN omits its start time."
+  (let* ((started-at (or (alist-get 'startedAt turn) server-started-at))
+         (completed-at (alist-get 'completedAt turn))
+         (duration-ms (or (alist-get 'durationMs turn)
+                          (and (numberp started-at)
+                               (numberp completed-at)
+                               (>= completed-at started-at)
+                               (* 1000 (- completed-at started-at)))))
+         (duration (codex-ide--format-turn-duration duration-ms))
+         (completion-time
+          (codex-ide--format-turn-completion-time completed-at)))
+    (when (or duration completion-time)
+      (string-join
+       (delq nil
+             (list (and duration (format "Worked for %s" duration))
+                   completion-time))
+       " · "))))
+
+(defun codex-ide--finish-turn (&optional session closing-note completion-metadata)
   "Reset SESSION after a turn and reopen the prompt.
-When CLOSING-NOTE is non-nil, append it before restoring the prompt."
+When CLOSING-NOTE is non-nil, append it before restoring the prompt.
+COMPLETION-METADATA is a formatted summary to append after the reply."
   (setq session (or session (codex-ide--get-default-session-for-current-buffer)))
   (unless session
     (error "No Codex session available"))
@@ -5040,7 +5091,9 @@ When CLOSING-NOTE is non-nil, append it before restoring the prompt."
       (codex-ide--append-to-buffer buffer (format "\n%s\n" closing-note) 'warning))
     (when active-prompt
       (codex-ide--ensure-active-input-prompt-spacing session))
-    (codex-ide-usage-append-transcript-notification session)
+    (codex-ide-usage-append-transcript-notification
+     session completion-metadata)
+    (codex-ide--session-metadata-put session :turn-server-started-at nil)
     (setf (codex-ide-session-current-turn-id session) nil
           (codex-ide-session-current-message-item-id session) nil
           (codex-ide-session-current-message-prefix-inserted session) nil
@@ -5361,7 +5414,17 @@ Return non-nil when any transcript content was restored."
           (_
            (setq restored
                  (or (codex-ide--replay-stored-render-item session item)
-                     restored))))))))
+                     restored))))))
+    (when (and restored
+               (or (numberp (alist-get 'completedAt turn))
+                   (equal (alist-get 'status turn) "completed")))
+      (when-let* ((metadata
+                   (codex-ide--turn-completion-metadata turn)))
+        (codex-ide-transcript-append-metadata-line
+         (codex-ide-session-buffer session)
+         metadata
+         'codex-ide-usage-notification-face)))
+    restored))
 
 (defun codex-ide--restore-thread-read-transcript (&optional session thread-read)
   "Replay a stored transcript from THREAD-READ into SESSION.
@@ -6425,13 +6488,19 @@ compatibility with older app-server payloads and global notifications."
           session
           "turn/started"
           params)
-	 (let ((turn-id (or (alist-get 'id (alist-get 'turn params))
-                            (alist-get 'turnId params))))
+	 (let* ((turn (alist-get 'turn params))
+                (turn-id (or (alist-get 'id turn)
+                             (alist-get 'turnId params)))
+                (started-at (alist-get 'startedAt turn)))
            (setf (codex-ide-session-current-turn-id session) turn-id
 		 (codex-ide-session-current-message-item-id session) nil
 		 (codex-ide-session-current-message-prefix-inserted session) nil
 		 (codex-ide-session-current-message-start-marker session) nil
 		 (codex-ide-session-item-states session) (make-hash-table :test 'equal))
+           (codex-ide--session-metadata-put
+            session
+            :turn-server-started-at
+            (and (numberp started-at) started-at))
            (codex-ide--record-pending-turn-start session turn-id)
            (codex-ide--mark-current-turn-diff-started session turn-id)
            (codex-ide-session-diff-note-session-updated session))
@@ -6596,7 +6665,11 @@ compatibility with older app-server payloads and global notifications."
                    (codex-ide-log-message session "Turn completed after interrupt request"))
 		 (codex-ide--finish-turn
                   session
-                  (when interrupted "[Agent interrupted]"))
+                  (when interrupted "[Agent interrupted]")
+                  (codex-ide--turn-completion-metadata
+                   (alist-get 'turn params)
+                   (codex-ide--session-metadata-get
+                    session :turn-server-started-at)))
 		 (codex-ide--maybe-submit-queued-prompt session))
              (codex-ide-log-message
               session

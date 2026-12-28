@@ -90,6 +90,18 @@
           (when (buffer-live-p buffer)
             (kill-buffer buffer)))))))
 
+(ert-deftest codex-ide-usage-transcript-keeps-turn-metadata-when-disabled ()
+  (with-temp-buffer
+    (let ((session (make-codex-ide-session :buffer (current-buffer)))
+          appended)
+      (cl-letf (((symbol-function 'codex-ide-transcript-append-metadata-line)
+                 (lambda (_buffer text face)
+                   (push (list text face) appended))))
+        (let ((codex-ide-usage-transcript-notifications nil))
+          (codex-ide-usage-append-transcript-notification
+           session "Worked for 1m 6s · done 6:05 PM"))
+        (should (equal appended '(("Worked for 1m 6s · done 6:05 PM" nil))))))))
+
 (ert-deftest codex-ide-usage-transcript-notification-suppresses-initial-snapshot ()
   (let ((project-dir (codex-ide-test--make-temp-project))
         appended)
