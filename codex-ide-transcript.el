@@ -4477,8 +4477,9 @@ When COMPLETION is non-nil, render completion-specific state details."
           buffer
           (codex-ide--item-detail-line path)))))))
 
-(defun codex-ide--render-item-start (&optional session item)
-  "Render a newly started ITEM for SESSION."
+(defun codex-ide--render-item-start (&optional session item started-at-ms)
+  "Render a newly started ITEM for SESSION.
+STARTED-AT-MS is the server timestamp from the item notification."
   (setq session (or session (codex-ide--get-default-session-for-current-buffer)))
   (let* ((buffer (codex-ide-session-buffer session))
          (item-id (alist-get 'id item))
@@ -4489,6 +4490,10 @@ When COMPLETION is non-nil, render completion-specific state details."
          (summary (codex-ide--summarize-item-start item command-analysis))
          (existing-state (copy-sequence
                           (or (codex-ide--item-state session item-id) '()))))
+    (when (and (equal item-type "contextCompaction")
+               (integerp started-at-ms))
+      (codex-ide--put-item-state
+       session item-id (plist-put existing-state :started-at-ms started-at-ms)))
     (let ((codex-ide--current-agent-item-type item-type))
       (when summary
         (unless (codex-ide-session-output-prefix-inserted session)
@@ -4697,8 +4702,9 @@ When COMPLETION is non-nil, render completion-specific state details."
         (with-current-buffer buffer
           (codex-ide--maybe-render-markdown-region (car range) (cdr range) t))))))
 
-(defun codex-ide--render-item-completion (&optional session item)
-  "Render any completion-only details for ITEM in SESSION."
+(defun codex-ide--render-item-completion (&optional session item completed-at-ms)
+  "Render any completion-only details for ITEM in SESSION.
+COMPLETED-AT-MS is the server timestamp from the item notification."
   (setq session (or session (codex-ide--get-default-session-for-current-buffer)))
   (let* ((item-id (alist-get 'id item))
          (buffer (codex-ide-session-buffer session))
@@ -4813,8 +4819,18 @@ When COMPLETION is non-nil, render completion-specific state details."
            (codex-ide--begin-turn-display session))
          (codex-ide--clear-pending-output-indicator session)
          (codex-ide--ensure-output-spacing buffer)
-         (codex-ide--append-agent-text
-          buffer "* Compacted conversation context\n" 'codex-ide-item-summary-face))
+         (let* ((started-at (or (plist-get state :started-at-ms)
+                                (alist-get 'startedAtMs item)))
+                (completed-at (or completed-at-ms
+                                  (alist-get 'completedAtMs item)))
+                (duration (when (and (integerp started-at)
+                                     (integerp completed-at)
+                                     (>= completed-at started-at))
+                            (format " · %.1fs"
+                                    (/ (- completed-at started-at) 1000.0)))))
+           (codex-ide--append-agent-text
+            buffer (concat "* Compacted conversation context" duration "\n")
+            'codex-ide-item-summary-face)))
         ("exitedReviewMode"
          (codex-ide--render-review-result session (alist-get 'review item)))))
     (codex-ide--clear-item-state session item-id)))
@@ -6465,7 +6481,8 @@ compatibility with older app-server payloads and global notifications."
               (alist-get 'id item)
               item)
              (codex-ide-session-diff-note-session-updated session))
-           (codex-ide--render-item-start session item)))
+           (codex-ide--render-item-start
+            session item (alist-get 'startedAtMs params))))
 	("item/agentMessage/delta"
 	 (let ((item-id (alist-get 'itemId params))
                (delta (or (alist-get 'delta params) "")))
@@ -6562,7 +6579,8 @@ compatibility with older app-server payloads and global notifications."
               (alist-get 'id item)
               item)
              (codex-ide-session-diff-note-session-updated session))
-           (codex-ide--render-item-completion session item)))
+           (codex-ide--render-item-completion
+            session item (alist-get 'completedAtMs params))))
 	("turn/completed"
 	 (let ((interrupted (codex-ide-session-interrupt-requested session))
                (turn-id (codex-ide-session-current-turn-id session)))
