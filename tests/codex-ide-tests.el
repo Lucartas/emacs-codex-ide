@@ -1901,6 +1901,105 @@
           (should (search-forward (concat label suffix "\n") nil t))
           (should-not (search-forward label nil t)))))))
 
+(ert-deftest codex-ide-turn-completion-metadata-formats-duration-and-time ()
+  (let ((completed-at (float-time (encode-time 0 34 12 28 5 2026)))
+        (now (encode-time 0 35 12 28 5 2026))
+        (format-time (symbol-function 'format-time-string)))
+    ;; An omitted TIME uses Emacs's clock directly.
+    (cl-letf (((symbol-function 'format-time-string)
+               (lambda (format &optional time zone)
+                 (funcall format-time format (or time now) zone))))
+      (should
+       (equal (codex-ide--turn-completion-metadata
+               `((durationMs . 65000)
+                 (startedAt . ,(- completed-at 10))
+                 (completedAt . ,completed-at)))
+              "Worked for 1m 5s · done 12:34"))
+      (should
+       (equal (codex-ide--turn-completion-metadata
+               `((completedAt . ,completed-at)))
+              "done 12:34")))
+    (should (equal (codex-ide--format-turn-duration 0) "<1s"))
+    (should (equal (codex-ide--format-turn-duration 3661000) "1h 1m 1s"))))
+
+(ert-deftest codex-ide-turn-completion-metadata-adds-date-for-older-turns ()
+  (let* ((completed-at (float-time (time-subtract (current-time)
+                                                  (days-to-time 2))))
+         (time (seconds-to-time completed-at)))
+    (should
+     (equal (codex-ide--turn-completion-metadata
+             `((durationMs . 1000) (completedAt . ,completed-at)))
+            (format "Worked for 1s · done %s"
+                    (format-time-string "%Y-%m-%d %H:%M" time))))))
+
+(ert-deftest codex-ide-turn-completion-metadata-does-not-infer-missing-timestamps ()
+  (should (equal (codex-ide--turn-completion-metadata '((durationMs . 0)))
+                 "Worked for <1s"))
+  (should-not (codex-ide--turn-completion-metadata '((startedAt . 100))))
+  (should-not (codex-ide--turn-completion-metadata nil)))
+
+(ert-deftest codex-ide-turn-completed-appends-turn-metadata ()
+  (with-temp-buffer
+    (codex-ide-session-mode)
+    (let* ((session (make-codex-ide-session
+                     :buffer (current-buffer)
+                     :status "running"
+                     :output-prefix-inserted t
+                     :item-states (make-hash-table :test 'equal)))
+           (started-at 100)
+           (completed-at 165))
+      (setq-local codex-ide--session session)
+      (setf (codex-ide-session-thread-id session) "thread-timed")
+      (codex-ide--handle-notification
+       session
+       `((method . "turn/started")
+         (params . ((threadId . "thread-timed")
+                    (turn . ((id . "turn-timed")
+                             (startedAt . ,started-at)))))))
+      (codex-ide--handle-notification
+       session
+       `((method . "turn/completed")
+         (params . ((threadId . "thread-timed")
+                    (turn . ((id . "turn-timed")
+                             (completedAt . ,completed-at)))))))
+      (should
+       (string-match-p
+        (regexp-quote
+         (format "Worked for 1m 5s · %s"
+                 (codex-ide--format-turn-completion-time completed-at)))
+        (buffer-string)))
+      (should-not (codex-ide--session-metadata-get
+                   session :turn-server-started-at)))))
+
+(ert-deftest codex-ide-restored-turn-appends-stored-completion-metadata ()
+  (with-temp-buffer
+    (codex-ide-session-mode)
+    (let* ((session (make-codex-ide-session
+                     :buffer (current-buffer)
+                     :status "idle"
+                     :item-states (make-hash-table :test 'equal)))
+           (completed-at (float-time (time-subtract (current-time)
+                                                    (days-to-time 2)))))
+      (setq-local codex-ide--session session)
+      (should
+       (codex-ide--replay-thread-read-turn
+        session
+        `((id . "turn-restored-timing")
+          (status . "completed")
+          (completedAt . ,completed-at)
+          (durationMs . 3661000)
+          (items . (((type . "userMessage")
+                     (content . (((type . "text") (text . "Prompt")))))
+                    ((type . "agentMessage")
+                     (id . "answer")
+                     (text . "Answer.")))))))
+      (goto-char (point-min))
+      (should
+       (search-forward
+        (format "Worked for 1h 1m 1s · %s"
+                (codex-ide--format-turn-completion-time completed-at))
+        nil t)))))
+
 (ert-deftest codex-ide-session-transcript-restores-compaction ()
   (with-temp-buffer
     (codex-ide-session-mode)
@@ -2503,7 +2602,7 @@
                   (codex-ide-session-input-prompt-start-marker session)))
       (should (equal (codex-ide-test--prompt-prefix-at-line) "> ")))))
 
-(ert-deftest codex-ide-finish-turn-appends-usage-notification-before-next-prompt ()
+(ert-deftest codex-ide-finish-turn-combines-completion-and-usage-metadata ()
   (with-temp-buffer
     (codex-ide-session-mode)
     (let ((session (make-codex-ide-session
@@ -2525,10 +2624,12 @@
       (codex-ide--begin-turn-display session)
       (codex-ide--replace-current-input session "steer draft")
       (codex-ide--append-to-buffer (current-buffer) "Final answer.\n")
-      (codex-ide--finish-turn session)
+      (codex-ide--finish-turn
+       session nil "Worked for 1m 6s · done 6:05 PM")
       (should (string-match-p
                (rx "Final answer."
-                   "\n\nUsage updated: tokens +14.7k"
+                   "\n\nWorked for 1m 6s · done 6:05 PM"
+                   " | Usage updated: tokens +14.7k"
                    "\n\n\n> steer draft\n\n"
                    string-end)
                (buffer-string)))

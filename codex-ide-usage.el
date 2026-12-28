@@ -154,30 +154,40 @@ Return nil when there is no previous snapshot to compute a delta from."
      :usage-transcript-previous-token-usage
      (copy-tree (codex-ide--session-metadata-get session :token-usage)))))
 
-(defun codex-ide-usage-append-transcript-notification (&optional session)
-  "Append SESSION's pending usage summary, if any.
-This is intended to run at turn completion so usage metadata does not interrupt
-agent replies."
+(defun codex-ide-usage-append-transcript-notification
+    (&optional session completion-metadata)
+  "Append SESSION's pending usage summary and COMPLETION-METADATA.
+
+When both are available, render them on one metadata line, with the turn
+completion summary first. This is intended to run at turn completion so usage
+metadata does not interrupt agent replies."
   (setq session (or session (codex-ide--get-default-session-for-current-buffer)))
   (let* ((kinds (and session (codex-ide-usage--pending-kinds session)))
-         (line (codex-ide-usage--transcript-line session kinds))
+         (usage-line
+          (and codex-ide-usage-transcript-notifications
+               (codex-ide-usage--transcript-line session kinds)))
+         (line (cond
+                ((and completion-metadata usage-line)
+                 (format "%s | %s" completion-metadata usage-line))
+                (completion-metadata completion-metadata)
+                (usage-line usage-line)))
          (buffer (and session (codex-ide-session-buffer session))))
     (when session
       (codex-ide--session-metadata-put
        session
        :usage-transcript-pending-kinds
        nil))
-    (when (and codex-ide-usage-transcript-notifications
-               line
+    (when (and line
                (buffer-live-p buffer))
-      (codex-ide--session-metadata-put
-       session
-       :usage-transcript-last-line
-       line)
+      (when usage-line
+        (codex-ide--session-metadata-put
+         session
+         :usage-transcript-last-line
+         usage-line))
       (codex-ide-transcript-append-metadata-line
        buffer
        line
-       'codex-ide-usage-notification-face))
+       (and usage-line 'codex-ide-usage-notification-face)))
     (when kinds
       (codex-ide-usage--record-transcript-snapshot session kinds))))
 
