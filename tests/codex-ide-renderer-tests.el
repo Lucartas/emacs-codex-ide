@@ -145,6 +145,59 @@ BODY may refer to the lexical variable `session'."
   (should (eq (lookup-key codex-ide-renderer-link-keymap (kbd "C-M-j"))
               #'codex-ide-renderer-open-file-link-other-window)))
 
+(ert-deftest codex-ide-renderer-renders-file-citations-as-literal-file-links ()
+  (with-temp-buffer
+    (insert "Compare :codex-file-citation{path=\"/tmp/first/scan.pdf\" purpose=\"source\"} and "
+            ":codex-file-citation{path=\"/tmp/second/scan.pdf\" purpose=\"source\"}. "
+            "Saved :codex-file-citation{purpose=\"output\" path=\"/tmp/100%20 \\\"copy\\\"}.pdf#L3\"}.")
+    (dotimes (_ 2)
+      (codex-ide-renderer-render-markdown-region (point-min) (point-max))
+      (should (equal (buffer-string) "Compare scan.pdf and scan.pdf. Saved 100%20 \"copy\"}.pdf#L3."))
+      (goto-char (point-min))
+      (dolist (path '("/tmp/first/scan.pdf" "/tmp/second/scan.pdf" "/tmp/100%20 \"copy\"}.pdf#L3"))
+        (search-forward (file-name-nondirectory path))
+        (let ((button (button-at (match-beginning 0))))
+          (should button)
+          (should (equal (button-get button 'codex-ide-path) path))
+          (should-not (button-get button 'codex-ide-line))
+          (should (eq (button-get button 'action) #'codex-ide-renderer-open-file-link)))))))
+
+(ert-deftest codex-ide-renderer-preserves-file-citations-in-code-and-invalid-citations ()
+  (with-temp-buffer
+    (let ((citation ":codex-file-citation{path=\"/tmp/file.pdf\" purpose=\"source\"}"))
+      (insert "`" citation "`\n\n```text\n" citation "\n```\n\n"
+              ":codex-file-citation{path=\"relative.pdf\" purpose=\"source\"}\n"
+              ":codex-file-citation{path=\"/tmp/file.pdf\" purpose=\"source\"")
+      (let ((original (buffer-string)))
+        (codex-ide-renderer-render-markdown-region (point-min) (point-max))
+        (should (equal (buffer-string) original))
+        (should-not (text-property-not-all (point-min) (point-max) 'button nil))))))
+
+(ert-deftest codex-ide-renderer-preserves-file-citation-links-when-resizing-tables ()
+  (with-temp-buffer
+    (insert "| Type | File |\n| --- | --- |\n"
+            "| Source | :codex-file-citation{path=\"/tmp/review.docx\" "
+            "purpose=\"source\" artifact_kind=\"document\" page_number=\"4\"} |\n")
+    (codex-ide-renderer-render-markdown-region (point-min) (point-max) t)
+    (codex-ide-renderer-rerender-markdown-tables (point-min) (point-max) 35)
+    (goto-char (point-min))
+    (search-forward "review.docx")
+    (should (equal (button-get (button-at (match-beginning 0)) 'codex-ide-path)
+                   "/tmp/review.docx"))
+    (should-not (search-forward ":codex-file-citation" nil t))))
+
+(ert-deftest codex-ide-renderer-streaming-renders-a-file-citation-after-its-closing-brace ()
+  (codex-ide-renderer-test-with-agent-message-buffer
+   (insert "Open :codex-file-citation{path=\"/tmp/report.pdf\" purpose=\"output\"")
+   (codex-ide--render-current-agent-message-markdown-streaming session "msg-1")
+   (should-not (text-property-not-all (point-min) (point-max) 'button nil))
+   (goto-char (point-max))
+   (insert "}.")
+   (codex-ide--render-current-agent-message-markdown-streaming session "msg-1")
+   (should (equal (buffer-string) "Open report.pdf."))
+   (should (button-at (+ (point-min) (length "Open "))))
+   (should-not (button-at (1- (point-max))))))
+
 (ert-deftest codex-ide-renderer-button-keymaps-bind-codex-navigation ()
   (should (eq (lookup-key codex-ide-renderer-link-keymap (kbd "TAB"))
               #'codex-ide-renderer-button-nav-forward))
