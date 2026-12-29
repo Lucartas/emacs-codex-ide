@@ -2161,9 +2161,59 @@ Return a plist containing inserted markers and updated writable ranges."
             angle-destination "\\|" destination-atom "+\\))\\)"))
   "Match a Markdown link with a balanced or angle-bracketed destination.")
 
+(defconst codex-ide-renderer--file-citation-attribute-name
+  (rx (one-or-more (any "a-zA-Z0-9_-"))))
+
+(defconst codex-ide-renderer--file-citation-attribute-value
+  (rx (zero-or-more (or (not (any "\"\\\n\r\0"))
+                        (seq "\\" (any "\"\\"))))))
+
+(defconst codex-ide-renderer--file-citation-pattern
+  (let ((attribute
+         (rx (regexp codex-ide-renderer--file-citation-attribute-name)
+             "=\"" (regexp codex-ide-renderer--file-citation-attribute-value) "\"")))
+    (rx ":codex-file-citation{" (zero-or-more (any " \t"))
+        (group (regexp attribute)
+               (zero-or-more (one-or-more (any " \t")) (regexp attribute)))
+        (zero-or-more (any " \t")) "}"))
+  "Match an inline Codex file citation and capture its attributes.")
+
+(defun codex-ide-renderer--file-citation-path (attributes)
+  "Return the literal absolute file path in citation ATTRIBUTES, or nil."
+  (let ((position 0)
+        (case-fold-search nil)
+        path purpose)
+    (save-match-data
+      (while (string-match
+              (rx (group (regexp codex-ide-renderer--file-citation-attribute-name))
+                  "=\""
+                  (group (regexp codex-ide-renderer--file-citation-attribute-value))
+                  "\"")
+              attributes position)
+        (setq position (match-end 0))
+        (pcase (match-string 1 attributes)
+          ("path" (setq path (match-string 2 attributes)))
+          ("purpose" (setq purpose (match-string 2 attributes))))))
+    (when (and (member purpose '("source" "output"))
+               path (string-prefix-p "/" path) (not (string-suffix-p "/" path)))
+      (replace-regexp-in-string (rx "\\" (group (any "\"\\")))
+                                "\\1" path t))))
+
+(defun codex-ide-renderer--markdown-inline-link-data (label target citation)
+  "Return display label, help text, file location, and URL for an inline link.
+LABEL and TARGET describe a Markdown link, or CITATION supplies file attributes."
+  (if citation
+      (when-let* ((path (codex-ide-renderer--file-citation-path citation)))
+        (list (file-name-nondirectory path) path (list path) nil))
+    (list (codex-ide-renderer--normalize-markdown-link-label label)
+          target
+          (codex-ide-renderer-parse-file-link-target target)
+          (codex-ide-renderer--external-link-target target))))
+
 (defconst codex-ide-renderer--markdown-link-or-code-pattern
-  (concat codex-ide-renderer--markdown-link-pattern "\\|\\(`+\\)")
-  "Match links and runs of backticks in source order.")
+  (concat codex-ide-renderer--markdown-link-pattern "\\|\\(`+\\)\\|"
+          codex-ide-renderer--file-citation-pattern)
+  "Match Markdown links, backtick runs, and file citations in source order.")
 
 (defconst codex-ide-renderer--markdown-table-inline-pattern
   (concat
@@ -2212,23 +2262,24 @@ Return a plist containing inserted markers and updated writable ranges."
         (when (> match-start pos)
           (push (substring cell pos match-start) parts))
         (cond
-         ((match-beginning 2)
-          (let* ((label (codex-ide-renderer--normalize-markdown-link-label
-                         (match-string 2 cell)))
-                 (target (match-string 3 cell))
-                 (parsed (codex-ide-renderer-parse-file-link-target target))
-                 (url (codex-ide-renderer--external-link-target target)))
+         ((or (match-beginning 2) (match-beginning 5))
+          (let ((link (codex-ide-renderer--markdown-inline-link-data
+                       (match-string 2 cell) (match-string 3 cell)
+                       (match-string 5 cell))))
             (push
-             (propertize
-              label
-              'face 'link
-              'mouse-face 'highlight
-              'help-echo target
-              'codex-ide-table-link (or parsed url)
-              'codex-ide-path (nth 0 parsed)
-              'codex-ide-line (nth 1 parsed)
-              'codex-ide-column (nth 2 parsed)
-              'codex-ide-url url)
+             (if link
+                 (pcase-let ((`(,label ,target ,parsed ,url) link))
+                   (propertize
+                    label
+                    'face 'link
+                    'mouse-face 'highlight
+                    'help-echo target
+                    'codex-ide-table-link (or parsed url)
+                    'codex-ide-path (nth 0 parsed)
+                    'codex-ide-line (nth 1 parsed)
+                    'codex-ide-column (nth 2 parsed)
+                    'codex-ide-url url))
+               (substring cell match-start match-end))
              parts)))
          ((match-beginning 4)
           (let* ((width (- match-end match-start))
@@ -2243,22 +2294,22 @@ Return a plist containing inserted markers and updated writable ranges."
               (push (substring cell match-start match-end) parts))))
          ((string-match-p "\\`<[bB][rR][ \t]*/?>\\'" (match-string 0 cell))
           (push "\n" parts))
-         ((match-beginning 6)
-          (push (propertize (match-string 6 cell) 'face 'bold) parts))
-         ((match-beginning 8)
+         ((match-beginning 7)
+          (push (propertize (match-string 7 cell) 'face 'bold) parts))
+         ((match-beginning 9)
           (push
            (if (codex-ide-renderer--markdown-inline-underscore-boundary-p
                 cell match-start match-end)
-               (propertize (match-string 8 cell) 'face 'bold)
+               (propertize (match-string 9 cell) 'face 'bold)
              (match-string 0 cell))
            parts))
-         ((match-beginning 10)
-          (push (propertize (match-string 10 cell) 'face 'italic) parts))
-         ((match-beginning 12)
+         ((match-beginning 11)
+          (push (propertize (match-string 11 cell) 'face 'italic) parts))
+         ((match-beginning 13)
           (push
            (if (codex-ide-renderer--markdown-inline-underscore-boundary-p
                 cell match-start match-end)
-               (propertize (match-string 12 cell) 'face 'italic)
+               (propertize (match-string 13 cell) 'face 'italic)
              (match-string 0 cell))
            parts)))
         (setq pos match-end)))
@@ -2815,16 +2866,15 @@ TABLE-MAX-WIDTH is the effective table width to use for this pass."
                t)
          (unless (or (get-text-property (match-beginning 0) 'codex-ide-markdown)
                      (get-text-property (1- (match-end 0)) 'codex-ide-markdown))
-           (if (match-beginning 1)
-               (let* ((match-start (match-beginning 1))
-                      (match-end (match-end 1))
-                      (original (match-string-no-properties 1))
-                      (label (match-string-no-properties 2))
-                      (display-label
-                       (codex-ide-renderer--normalize-markdown-link-label label))
-                      (target (match-string-no-properties 3))
-                      (parsed (codex-ide-renderer-parse-file-link-target target))
-                      (url (codex-ide-renderer--external-link-target target)))
+           (if (not (match-beginning 4))
+               (pcase-let* ((match-start (match-beginning 0))
+                            (match-end (match-end 0))
+                            (original (match-string-no-properties 0))
+                            (`(,display-label ,target ,parsed ,url)
+                             (codex-ide-renderer--markdown-inline-link-data
+                              (match-string-no-properties 2)
+                              (match-string-no-properties 3)
+                              (match-string-no-properties 5))))
                  (when (or parsed url)
                    (delete-region match-start match-end)
                    (goto-char match-start)
