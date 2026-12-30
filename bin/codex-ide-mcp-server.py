@@ -31,7 +31,10 @@ class EmacsBridgeCommand:
 COMMANDS = [
     EmacsBridgeCommand(
         name="emacs_get_all_buffers",
-        description="Retrieve information all on buffers within the running Emacs instance.",
+        description=(
+            "List all live buffers in the running Emacs instance under 'buffers'. "
+            "Each entry's 'file' field contains the file path or null."
+        ),
         inputSchema={
             "type": "object",
             "properties": {},
