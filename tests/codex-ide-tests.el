@@ -9294,12 +9294,12 @@
             (emacs-lisp-mode)
             (set-buffer-modified-p t)
             (let* ((result (codex-ide-mcp-bridge--tool-call--get_all_buffers nil))
-                   (files (alist-get 'files result nil nil #'equal))
+                   (buffers (alist-get 'buffers result nil nil #'equal))
                    (entry (seq-find
                            (lambda (item)
                              (equal (alist-get 'buffer item nil nil #'equal)
                                     (buffer-name buffer)))
-                           files)))
+                           buffers)))
               (should entry)
               (should
                (equal entry

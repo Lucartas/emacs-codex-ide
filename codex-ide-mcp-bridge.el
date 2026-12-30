@@ -635,15 +635,9 @@ The result is an alist containing `text', `text-truncated', and
                    (message . ,(error-message-string err))))))))))))
 
 (defun codex-ide-mcp-bridge--tool-call--get_all_buffers (_params)
-  "Handle a `get_all_buffers' bridge request."
-  `((files . ,(codex-ide-mcp-bridge--json-array
-               (seq-filter
-                #'identity
-                (mapcar
-                 (lambda (buffer)
-                   (when (buffer-file-name buffer)
-                     (codex-ide-mcp-bridge--buffer-info buffer)))
-                 (buffer-list)))))))
+  "Return metadata for all live buffers."
+  `((buffers . ,(codex-ide-mcp-bridge--json-array
+                 (mapcar #'codex-ide-mcp-bridge--buffer-info (buffer-list))))))
 
 (defun codex-ide-mcp-bridge--tool-call--get_buffer_info (params)
   "Handle a `get_buffer_info' bridge request with PARAMS."

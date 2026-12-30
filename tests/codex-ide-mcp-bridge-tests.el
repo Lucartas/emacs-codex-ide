@@ -260,27 +260,28 @@
 
 (ert-deftest codex-ide-mcp-bridge-get-all-buffers-lists-file-backed-buffers ()
   (let* ((project-dir (codex-ide-test--make-temp-project))
-         (file-a (codex-ide-test--make-project-file project-dir "a.el" "(message \"a\")\n"))
-         (file-b (codex-ide-test--make-project-file project-dir "b.el" "(message \"b\")\n")))
+         (file (codex-ide-test--make-project-file project-dir "a.el" "")))
     (codex-ide-test-with-fixture project-dir
-				 (let ((buffer-a (find-file-noselect file-a))
-				       (buffer-b (find-file-noselect file-b)))
-				   (with-current-buffer buffer-b
-				     (set-buffer-modified-p t))
-				   (with-temp-buffer
-				     (let ((files (alist-get 'files
-							     (codex-ide-mcp-bridge--tool-call--get_all_buffers nil))))
-				       (should (equal (alist-get 'major-mode
-								 (seq-find (lambda (item)
-									     (equal (alist-get 'file item) file-a))
-									   files))
-						      "emacs-lisp-mode"))
-				       (should (member file-a (mapcar (lambda (item) (alist-get 'file item)) files)))
-				       (should (member file-b (mapcar (lambda (item) (alist-get 'file item)) files)))
-				       (should (alist-get 'modified
-							  (seq-find (lambda (item)
-								      (equal (alist-get 'file item) file-b))
-								    files)))))))))
+      (let ((buffer (find-file-noselect file)))
+        (with-current-buffer buffer
+          (set-buffer-modified-p t))
+        (let* ((result (codex-ide-mcp-bridge--tool-call--get_all_buffers nil))
+               (entry (seq-find (lambda (info) (equal (alist-get 'file info) file))
+                                (alist-get 'buffers result))))
+          (should (equal (alist-get 'buffer entry) (buffer-name buffer)))
+          (should (equal (alist-get 'major-mode entry) "emacs-lisp-mode"))
+          (should (eq (alist-get 'modified entry) t)))))))
+
+(ert-deftest codex-ide-mcp-bridge-get-all-buffers-includes-non-file-buffers ()
+  (let ((buffer (generate-new-buffer "*codex[buffer-inventory]*")))
+    (unwind-protect
+        (let* ((name (buffer-name buffer))
+               (result (codex-ide-mcp-bridge--tool-call--get_all_buffers nil))
+               (entry (seq-find (lambda (info) (equal (alist-get 'buffer info) name))
+                                (alist-get 'buffers result))))
+          (should (equal (mapcar #'car result) '(buffers)))
+          (should (eq (alist-get 'file entry) :json-null)))
+      (kill-buffer buffer))))
 
 (ert-deftest codex-ide-mcp-bridge-ensure-file-buffer-open-does-not-display-buffer ()
   (let* ((project-dir (codex-ide-test--make-temp-project))
