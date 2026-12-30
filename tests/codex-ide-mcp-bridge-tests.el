@@ -258,30 +258,29 @@
 				     (should-not handler-called)
 				     (should (equal response '(18 ((action . "accept"))))))))))
 
-(ert-deftest codex-ide-mcp-bridge-get-all-buffers-lists-file-backed-buffers ()
+(ert-deftest codex-ide-mcp-bridge-get-all-buffers-lists-file-and-non-file-buffers ()
   (let* ((project-dir (codex-ide-test--make-temp-project))
          (file (codex-ide-test--make-project-file project-dir "a.el" "")))
     (codex-ide-test-with-fixture project-dir
-      (let ((buffer (find-file-noselect file)))
-        (with-current-buffer buffer
+      (let ((file-buffer (find-file-noselect file))
+            (session-buffer (generate-new-buffer "*codex[buffer-inventory]*")))
+        (with-current-buffer file-buffer
           (set-buffer-modified-p t))
         (let* ((result (codex-ide-mcp-bridge--tool-call--get_all_buffers nil))
-               (entry (seq-find (lambda (info) (equal (alist-get 'file info) file))
-                                (alist-get 'buffers result))))
-          (should (equal (alist-get 'buffer entry) (buffer-name buffer)))
-          (should (equal (alist-get 'major-mode entry) "emacs-lisp-mode"))
-          (should (eq (alist-get 'modified entry) t)))))))
-
-(ert-deftest codex-ide-mcp-bridge-get-all-buffers-includes-non-file-buffers ()
-  (let ((buffer (generate-new-buffer "*codex[buffer-inventory]*")))
-    (unwind-protect
-        (let* ((name (buffer-name buffer))
-               (result (codex-ide-mcp-bridge--tool-call--get_all_buffers nil))
-               (entry (seq-find (lambda (info) (equal (alist-get 'buffer info) name))
-                                (alist-get 'buffers result))))
+               (buffers (alist-get 'buffers result))
+               (file-entry
+                (seq-find (lambda (info)
+                            (equal (alist-get 'buffer info) (buffer-name file-buffer)))
+                          buffers))
+               (session-entry
+                (seq-find (lambda (info)
+                            (equal (alist-get 'buffer info) (buffer-name session-buffer)))
+                          buffers)))
           (should (equal (mapcar #'car result) '(buffers)))
-          (should (eq (alist-get 'file entry) :json-null)))
-      (kill-buffer buffer))))
+          (should (equal (alist-get 'file file-entry) file))
+          (should (equal (alist-get 'major-mode file-entry) "emacs-lisp-mode"))
+          (should (eq (alist-get 'modified file-entry) t))
+          (should (eq (alist-get 'file session-entry) :json-null)))))))
 
 (ert-deftest codex-ide-mcp-bridge-ensure-file-buffer-open-does-not-display-buffer ()
   (let* ((project-dir (codex-ide-test--make-temp-project))
